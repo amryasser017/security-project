@@ -1,0 +1,5 @@
+project
+references
+docs
+*.md
+!site

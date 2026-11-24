@@ -1,0 +1,492 @@
+% =====================================================================
+%  CS401 Course Project - IEEE conference paper (IEEEtran)
+%  Upload this file + the figures/ folder to Overleaf
+%  (New Project -> Upload Project, or start from the IEEE Conference
+%  Template linked in references/ and replace main.tex with this file).
+%  Search for "TODO" to find what you must fill in yourselves.
+% =====================================================================
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{url}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{A Hybrid DES--RSA Scheme for Secure Voice Messaging with a
+Man-in-the-Middle Cryptanalysis Study}
+
+% TODO: names, emails. Remove the second author block if you are one person.
+\author{
+\IEEEauthorblockN{TODO Author One}
+\IEEEauthorblockA{\textit{Faculty of Computer Science} \\
+\textit{October University for Modern Sciences and Arts (MSA)}\\
+Giza, Egypt \\
+TODO.email@msa.edu.eg}
+\and
+\IEEEauthorblockN{TODO Author Two}
+\IEEEauthorblockA{\textit{Faculty of Computer Science} \\
+\textit{October University for Modern Sciences and Arts (MSA)}\\
+Giza, Egypt \\
+TODO.email@msa.edu.eg}
+}
+
+\maketitle
+
+% ---------------------------------------------------------------------
+\begin{abstract}
+Voice and text messages sent over a shared local network can be read,
+altered, replayed or dropped by any host on the path. We present a
+three-laptop secure messaging system that protects a one-minute voice
+message (or text) with three cryptographic layers applied in sequence:
+DES in cipher-block-chaining (CBC) mode encrypts the payload, RSA-OAEP
+transports a fresh 56-bit DES session key, and an RSA signature over a
+SHA-256 digest provides integrity, authenticity and replay protection.
+A third laptop runs a man-in-the-middle (MITM) laboratory proxy that
+performs passive eavesdropping and five active attacks: modification,
+replay, cross-session replay, dropping and public-key substitution.
+Every passive and active attack except dropping and key substitution
+was defeated or detected automatically; dropping is detectable but not
+preventable by cryptography, and key substitution was detected only by
+the out-of-band key-fingerprint comparison, which motivates
+certificate-based key authentication. A 60-second voice clip (1.92 MB)
+is encrypted and signed in about 69 ms, whereas encrypting it directly
+with RSA would take about 1 s to encrypt and 8.4 s to decrypt, confirming
+the hybrid design. A suite of 15 unit and 10 integration tests verifies
+the implementation.
+\end{abstract}
+
+\begin{IEEEkeywords}
+DES, RSA, hybrid encryption, digital signature, SHA-256,
+man-in-the-middle attack, replay attack, cryptanalysis, secure voice
+\end{IEEEkeywords}
+
+% ---------------------------------------------------------------------
+\section{Introduction}
+Messaging applications routinely carry voice notes across networks the
+users do not control: campus Wi-Fi, cafe hotspots and shared routers.
+Any device on the path can act as a \emph{man in the middle} (MITM):
+it can read traffic (a passive attack) or change, repeat, delete or
+inject traffic (active attacks) \cite{ch01,stallings}. Encryption alone
+answers only the first threat; integrity, authenticity and freshness
+need separate mechanisms.
+
+This paper describes the design, implementation and cryptanalysis of a
+small but complete secure voice-messaging system built for the CS401
+Computer Security course. Our contributions are:
+\begin{itemize}
+\item a working desktop application (one program with three roles:
+Sender, Receiver and Attacker) that sends a one-minute voice message
+or text over TCP between real laptops;
+\item a three-layer hybrid protocol, DES-CBC + RSA-OAEP +
+RSA/SHA-256 signature, which follows the course's recommended pattern
+of symmetric encryption for data and asymmetric cryptography for key
+exchange \cite{ch07};
+\item a reproducible MITM laboratory study covering one passive attack,
+a pattern (ECB) attack, five active attacks and a brute-force analysis,
+each shown with the protection's effect; and
+\item a test suite of 15 unit and 10 integration tests, plus a
+three-laptop user acceptance test.
+\end{itemize}
+All attacks were run only on the authors' own three laptops and
+network, using an explicit relay that the sender is configured to use;
+no third-party traffic was intercepted.
+
+% ---------------------------------------------------------------------
+\section{Background}
+\subsection{Symmetric and asymmetric cryptography}
+A symmetric cipher uses one shared key for encryption and decryption;
+it is fast but needs a secure way to share that key. An asymmetric
+cipher uses a public/private key pair; it solves key distribution but is
+orders of magnitude slower and can encrypt only small blocks
+\cite{ch07,stallings}. Practical systems are therefore \emph{hybrid}:
+a random symmetric session key encrypts the data, and the public key
+encrypts only the session key.
+
+\subsection{DES}
+The Data Encryption Standard \cite{fips46,ch05} is a 16-round Feistel
+cipher with a 64-bit block and a 64-bit key, of which 56 bits are
+effective (8 bits are parity). Each round computes
+\begin{equation}
+L_i = R_{i-1}, \qquad R_i = L_{i-1} \oplus F(R_{i-1}, K_i),
+\end{equation}
+where $F$ expands the 32-bit half to 48 bits, XORs the 48-bit round key
+$K_i$, passes the result through eight $6\times4$ S-boxes and applies a
+permutation. Decryption runs the same network with the round keys in
+reverse order. DES is not broken analytically in practice, but its
+$2^{56}$ key space is small enough for exhaustive search
+\cite{eff}; Section~\ref{sec:brute} quantifies this.
+
+\subsection{Modes of operation}
+In electronic codebook (ECB) mode each 8-byte block is encrypted
+independently, so equal plaintext blocks give equal ciphertext blocks
+and patterns leak. Cipher block chaining (CBC) XORs each plaintext
+block with the previous ciphertext block before encryption
+\cite{sp80038a,ch04}:
+\begin{equation}
+C_0 = IV,\qquad C_i = E_K(P_i \oplus C_{i-1}),\qquad
+P_i = D_K(C_i) \oplus C_{i-1}.
+\end{equation}
+With a fresh random $IV$, identical messages and identical blocks
+encrypt differently. This matters for audio, where silence produces long
+runs of identical samples. Plaintext is padded to a multiple of 8 bytes
+with PKCS\#7.
+
+\subsection{RSA}
+RSA \cite{rsa78,ch07} picks primes $p,q$, sets $n=pq$ and
+$\varphi(n)=(p-1)(q-1)$, chooses $e$ with $\gcd(e,\varphi(n))=1$ and
+computes $d \equiv e^{-1} \pmod{\varphi(n)}$ (Chapter 02 covers the
+modular arithmetic \cite{ch02}). Encryption is $c = m^e \bmod n$ and
+decryption $m = c^d \bmod n$. We use 2048-bit keys with OAEP padding
+\cite{pkcs1}, which randomises encryption and limits a single block to
+$256 - 2\cdot32 - 2 = 190$ bytes.
+
+\subsection{Hash functions and digital signatures}
+SHA-256 \cite{fips180,ch08} maps any input to a 256-bit digest; a
+single changed bit changes the digest unpredictably. A signature is
+$s = H(m)^d \bmod n$ (with PKCS\#1~v1.5 encoding); anyone holding the
+public key checks $s^e \bmod n \stackrel{?}{=} H(m)$. A valid signature
+proves that the message is unchanged (integrity) and that it came from
+the private-key holder (authenticity).
+
+% ---------------------------------------------------------------------
+\section{Threat Model}
+The attacker controls a host on the path between Sender and Receiver
+(an on-path MITM). The attacker can (i) read every byte, (ii) modify
+bytes, (iii) replay earlier frames on the same or a new connection,
+(iv) drop frames and (v) replace the public keys exchanged during the
+handshake. The endpoints and their private keys are trusted. The
+attacker cannot break SHA-256 or RSA-2048 by computation. Security
+goals: confidentiality of the payload, integrity, sender
+authenticity, and freshness (no replay). Availability is out of scope
+for cryptography and is discussed separately.
+
+% ---------------------------------------------------------------------
+\section{System Architecture}
+Fig.~\ref{fig:arch} shows the deployment. All three laptops run the
+same Python program; the role is chosen at start-up. The Receiver
+listens on TCP port 12347 on all interfaces (0.0.0.0), the Sender acts as
+the TCP client, and the Attacker's proxy listens on port 9999 and
+relays to the Receiver. The design follows the course's implementation
+setting \cite{setting}: one-to-one TCP, one direction, Sender to
+Receiver.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.85\textwidth]{architecture.png}
+\caption{System architecture: three laptops, one program, three
+cryptographic layers. The proxy is an explicit laboratory relay.}
+\label{fig:arch}
+\end{figure*}
+
+\subsection{Handshake}
+On connection, the Receiver sends its RSA public key $PU_B$; the Sender
+replies with its own public key $PU_A$. Each screen then shows two
+16-hex-digit SHA-256 fingerprints: the Receiver's key and the Sender's
+key, as seen by that side. The users read them aloud to each other to
+check them out-of-band. Matching fingerprints prove that no key was
+substituted (Section~\ref{sec:keysub}).
+
+\subsection{Message frame}
+Each message is one length-prefixed frame:
+\begin{center}
+\small\texttt{[len][hdr][$E_{PU_B}(K)$][$IV \| C$][sig]}
+\end{center}
+where the JSON header \texttt{hdr} holds the message kind
+(\texttt{text}/\texttt{voice}), the sequence number \texttt{seq}, a
+timestamp and the field lengths. A one-minute voice clip is recorded as
+16~kHz, 16-bit mono PCM in a WAV container (1.92 MB) and sent as a
+single message.
+
+% ---------------------------------------------------------------------
+\section{Cryptographic Protocol}
+For every message the Sender (private key $PR_A$) performs three layers
+in sequence:
+\begin{enumerate}
+\item \textbf{Layer 1, confidentiality (DES-CBC):} generate a fresh
+random 64-bit key $K$ and a random $IV$; compute
+$C = \mathrm{DES\mbox{-}CBC}_K(IV, \mathrm{pad}(M))$.
+\item \textbf{Layer 2, key transport (RSA-OAEP):}
+$EK = \mathrm{RSA\mbox{-}OAEP}_{PU_B}(K)$.
+\item \textbf{Layer 3, integrity and authenticity (SHA-256 + RSA):}
+$\sigma = \mathrm{Sign}_{PR_A}\big(\mathrm{SHA256}(hdr \,\|\, EK \,\|\, IV \,\|\, C)\big)$,
+with \texttt{seq} incremented inside $hdr$.
+\end{enumerate}
+The Receiver reverses the layers and \emph{verifies before it
+decrypts}: (3) it checks $\sigma$ with $PU_A$ and rejects the frame on
+failure; it then rejects the frame if \texttt{seq} is not greater than
+the last accepted value on this connection, or if the same signature
+was ever accepted before (cross-connection replay); (2) it recovers
+$K$ with $PR_B$; (1) it decrypts and unpads $C$. Because the signature
+covers the header, the wrapped key and the ciphertext, an attacker can
+change none of them without detection.
+
+\textbf{Why hybrid?} A 1.92 MB clip would need
+$\lceil 1{,}920{,}044/190 \rceil = 10{,}106$ RSA-OAEP blocks, enlarging
+the data by $256/190 \approx 1.35\times$ and costing about 1 s to
+encrypt and 8.4 s to decrypt (Fig.~\ref{fig:timing}). DES-CBC handles
+the same clip in about 65 ms, and the whole three-layer message is
+built in 69 ms and verified and decrypted in 64 ms.
+
+% ---------------------------------------------------------------------
+\section{Implementation}
+The system is written in Python~3 using \texttt{pycryptodome} for DES,
+RSA-OAEP, PKCS\#1~v1.5 signatures and SHA-256 \cite{pycryptodome};
+\texttt{socket} and \texttt{threading} for networking;
+\texttt{sounddevice}/\texttt{soundfile} for recording and playback; and
+CustomTkinter for the GUI. The code is split into \texttt{crypto/}
+(DES, RSA, message packaging), \texttt{network/} (sender, receiver,
+MITM proxy, ping-only subnet scanner) and \texttt{gui/}. All slow work
+(RSA key generation, sockets, recording, scanning) runs in background
+threads, and the threads post widget updates back to the GUI thread, so
+the interface never freezes. The Receiver shows a green
+\textsc{accepted} or red \textsc{rejected} banner with the reason. If no
+microphone or audio library is available, the application falls back to
+text and to sending a pre-recorded WAV file. Our DES matches the
+published known-answer vector (key \texttt{133457799BBCDFF1},
+plaintext \texttt{0123456789ABCDEF}, ciphertext
+\texttt{85E813540F0AB405}) \cite{ch05}.
+
+% ---------------------------------------------------------------------
+\section{Cryptanalysis Experiments}
+Each experiment uses the MITM proxy on the authors' own network. We
+report the result without the protection (what the attack achieves on
+an unprotected channel) and with it.
+
+\subsection{Passive eavesdropping}
+The proxy logs every frame. Without encryption, the attacker would
+hear the full voice message. With DES-CBC, it receives only ciphertext; played as
+audio, the ciphertext is white noise with a flat spectrum
+(Fig.~\ref{fig:wave}). The message is still delivered and accepted.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{waveform_vs_ciphertext.png}
+\caption{Passive attack: plaintext voice (left) versus the DES-CBC
+ciphertext the eavesdropper captures, interpreted as audio (right).}
+\label{fig:wave}
+\end{figure}
+
+\subsection{Pattern attack (ECB vs CBC)}
+We encrypted the raw pixels of an image with large flat regions.
+Under DES-ECB, 92.7\% of ciphertext blocks repeat and the shapes and text
+remain visible; under DES-CBC, 0\% repeat and the image is noise
+(Fig.~\ref{fig:ecb}). The same effect would expose silent passages and
+repeated sounds in audio, which is why the system uses CBC.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{ecb_vs_cbc.png}
+\caption{Pattern attack: ECB leaks structure, CBC hides it.}
+\label{fig:ecb}
+\end{figure}
+
+\subsection{Modification}
+The proxy flips one byte of the DES ciphertext and forwards the frame.
+Without a signature, CBC decryption would silently produce a corrupted
+block and a flipped bit in the next block, an undetected change. With
+the signature, the SHA-256 digest changes and the Receiver reports
+\emph{Signature invalid}; nothing is decrypted or played. Swapping the
+wrapped key $EK$ or signing with a different key (forgery) is rejected
+the same way.
+
+\subsection{Replay}
+The proxy forwards every frame twice. The first copy is accepted. The
+duplicate carries a \texttt{seq} that was already used and is rejected
+as \emph{Replay detected}. Replaying a captured frame later on a brand-new
+connection is also rejected, because its signature digest was already
+accepted.
+
+\subsection{Drop}
+The proxy discards data frames. Nothing reaches the Receiver.
+Cryptography cannot force delivery, so this is an availability attack;
+gaps in \texttt{seq} or a missing acknowledgement could reveal it
+(future work).
+
+\subsection{Key substitution}\label{sec:keysub}
+During the handshake, the proxy replaces $PU_B$ with its own key
+$PU_{M1}$ before passing it to the Sender, and replaces $PU_A$ with
+$PU_{M2}$ before passing it to the Receiver. It can then unwrap every
+DES key with $PR_{M1}$, read the message, re-wrap it with the real
+$PU_B$ and re-sign it with $PR_{M2}$. The Receiver therefore
+\emph{accepts} the message, so the attack succeeds at the protocol level. It is
+exposed only because the fingerprints no longer match: the Sender sees
+the receiver-key fingerprint of $PU_{M1}$ instead of $PU_B$, and the
+Receiver sees the sender-key fingerprint of $PU_{M2}$ instead of
+$PU_A$. This shows that public-key cryptography still needs
+authenticated public keys, which certificates (PKI) provide in practice.
+
+\subsection{Brute force on DES}\label{sec:brute}
+The expected cost of exhaustive key search is $2^{55}$ trials.
+Fig.~\ref{fig:brute} shows this at three assumed rates: about 114 years
+at $10^7$ keys/s (one laptop), 42 days at $10^{10}$ keys/s (a GPU
+cluster) and 10 hours at $10^{12}$ keys/s (dedicated hardware). The EFF
+\emph{Deep Crack} machine broke a DES key in 56 hours in 1998
+\cite{eff}. 3DES and AES-128 are out of reach at all three rates.
+Because our DES keys are fresh per message, breaking one key reveals
+only one message. Even so, AES is the recommended replacement.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{des_brute_force.png}
+\caption{Average brute-force time (log scale) for DES, 3DES and
+AES-128 at three assumed key-search rates.}
+\label{fig:brute}
+\end{figure}
+
+% ---------------------------------------------------------------------
+\section{Testing and Results}
+\subsection{Unit and integration tests}
+Fifteen unit tests cover: DES round trip, padding and IV; the ECB/CBC
+pattern property; the DES known-answer vector; RSA-OAEP key transport;
+wrong-key failures; signature verification; a 1.92 MB payload; and
+rejection of modified ciphertext, swapped keys, forged senders and
+replayed sequence numbers. Ten integration tests use real TCP sockets
+and the proxy: a clean path; the passive, modify, replay and drop
+modes; honest reconnection (a regression test for a bug we found in which
+sequence state was shared across connections); cross-connection
+replay; key substitution with its fingerprint control case; and a 60 s
+WAV sent through the proxy. All 25 tests pass.
+
+\subsection{Attack results}
+Table~\ref{tab:attacks} summarises the experiments.
+
+\begin{table}[t]
+\caption{MITM Attacks: Outcome Without and With Protection}
+\label{tab:attacks}
+\centering
+\small
+\begin{tabular}{@{}p{1.5cm}p{2.6cm}p{3.3cm}@{}}
+\toprule
+\textbf{Attack} & \textbf{Unprotected} & \textbf{Our system} \\
+\midrule
+Eavesdrop & voice/text read & ciphertext only; delivered \\
+Pattern & ECB: 92.7\% blocks repeat & CBC: 0\% repeat \\
+Modify & silent corruption & REJECTED: signature invalid \\
+Replay & duplicate accepted & REJECTED: replay detected \\
+Replay (new conn.) & duplicate accepted & REJECTED: replay detected \\
+Forge sender & accepted & REJECTED: signature invalid \\
+Drop & message lost & message lost (availability) \\
+Key subst. & plaintext read & read + accepted, \textbf{detected by
+fingerprint mismatch} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Performance and overhead}
+Measurements were taken on a 4-core x86-64 machine with Python~3.13
+(Fig.~\ref{fig:timing}). DES-CBC encrypts the 60 s clip in about 65 ms.
+Bulk RSA-OAEP would take about 1.0 s to encrypt and 8.4 s to decrypt,
+roughly 15$\times$ and 130$\times$ slower. The cryptographic overhead per
+frame is fixed: a 256-byte wrapped key, a 256-byte signature, up to 8
+bytes of padding, an 8-byte IV and about 110 bytes of header. For a
+31-character text message the frame is 660 bytes; for the 60 s clip,
+1,920,682 bytes, an overhead of 0.03\% (Fig.~\ref{fig:size}).
+% TODO: add the real 3-laptop numbers (e.g., time from Send to ACCEPTED
+% for the 60 s clip) from your demo day here.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{timing_des_vs_rsa.png}
+\caption{Encryption and decryption time versus payload size (log
+scale): DES-CBC versus encrypting the whole payload with RSA-OAEP.}
+\label{fig:timing}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{message_size_breakdown.png}
+\caption{Frame composition for a text message and a 60 s voice message.}
+\label{fig:size}
+\end{figure}
+
+\subsection{User acceptance test}
+The system was deployed on three laptops connected to the authors'
+own hotspot (Sender, Attacker, Receiver), following the demo script.
+% TODO: replace with your real results/screenshots from the demo day.
+Text and 60 s voice messages were delivered and played back. Modified
+and replayed messages were rejected with the correct reason, dropped
+messages never arrived, and key substitution produced mismatched
+fingerprints on both screens.
+
+% ---------------------------------------------------------------------
+\section{Discussion and Limitations}
+DES was used because it is the course's primary block cipher. Its
+56-bit key is the system's weakest point (Section~\ref{sec:brute}).
+The fingerprint check depends on the users actually comparing the
+values; a certificate authority or trust-on-first-use pinning would
+automate it. The timestamp is signed but not yet enforced, because the
+laptops' clocks may differ. Messages travel one way only, and each message is
+sent whole rather than streamed.
+
+% ---------------------------------------------------------------------
+\section{Conclusion}
+We built and tested a three-laptop secure voice-messaging system that
+combines DES-CBC, RSA-OAEP and RSA/SHA-256 signatures in sequential
+layers. A MITM laboratory study showed that the layers preserve
+confidentiality under passive interception and detect modification,
+forgery and replay automatically. Key substitution, the one active
+attack the cryptography cannot catch by itself, was exposed by
+comparing key fingerprints, which shows why public keys must be
+authenticated. The hybrid design keeps the cost of a one-minute voice
+message under 70 ms.
+
+\section{Future Work}
+Replace DES with AES-256 in GCM mode (authenticated encryption);
+authenticate keys with certificates or trust-on-first-use pinning; use
+ephemeral Diffie--Hellman \cite{dh76} for forward secrecy; enforce timestamp
+freshness and acknowledge each message to detect drops; and support
+real-time, two-way voice streaming.
+
+\section*{Acknowledgment}
+% TODO: instructor / TA names.
+The authors thank the CS401 instructor and teaching assistants at the
+Faculty of Computer Science, MSA University, for their guidance.
+
+% ---------------------------------------------------------------------
+\begin{thebibliography}{00}
+\bibitem{ch01} CS401 Computer Security, ``Chapter 01: Introduction to
+Computer Security,'' course notes, MSA University, Fall 2026.
+\bibitem{ch02} CS401, ``Chapter 02: Modular Arithmetic,'' course notes,
+MSA University, Fall 2026.
+\bibitem{ch04} CS401, ``Chapter 04: Modern Ciphers,'' course notes, MSA
+University, Fall 2026.
+\bibitem{ch05} CS401, ``Chapter 05: DES,'' course notes, MSA University,
+Fall 2026.
+\bibitem{ch07} CS401, ``Chapter 07: Symmetric \& Asymmetric-Key
+Cryptography,'' course notes, MSA University, Fall 2026.
+\bibitem{ch08} CS401, ``Chapter 08: Hash Functions,'' course notes, MSA
+University, Fall 2026.
+\bibitem{setting} CS401, ``Setting of Project Implementation,'' course
+handout, MSA University, Fall 2026.
+\bibitem{stallings} W. Stallings, \emph{Cryptography and Network
+Security: Principles and Practice}, 8th ed. Hoboken, NJ, USA: Pearson,
+2020.
+\bibitem{fips46} National Institute of Standards and Technology, ``Data
+Encryption Standard (DES),'' FIPS PUB 46-3, Oct. 1999.
+\bibitem{sp80038a} M. Dworkin, ``Recommendation for Block Cipher Modes
+of Operation: Methods and Techniques,'' NIST SP 800-38A, Dec. 2001.
+\bibitem{rsa78} R. L. Rivest, A. Shamir, and L. Adleman, ``A method for
+obtaining digital signatures and public-key cryptosystems,''
+\emph{Commun. ACM}, vol. 21, no. 2, pp. 120--126, Feb. 1978.
+\bibitem{pkcs1} K. Moriarty, B. Kaliski, J. Jonsson, and A. Rusch,
+``PKCS \#1: RSA Cryptography Specifications Version 2.2,'' RFC 8017,
+IETF, Nov. 2016.
+\bibitem{fips180} National Institute of Standards and Technology,
+``Secure Hash Standard (SHS),'' FIPS PUB 180-4, Aug. 2015.
+\bibitem{eff} Electronic Frontier Foundation, \emph{Cracking DES:
+Secrets of Encryption Research, Wiretap Politics \& Chip Design}.
+Sebastopol, CA, USA: O'Reilly, 1998.
+\bibitem{dh76} W. Diffie and M. E. Hellman, ``New directions in
+cryptography,'' \emph{IEEE Trans. Inf. Theory}, vol. 22, no. 6,
+pp. 644--654, Nov. 1976.
+\bibitem{pycryptodome} H. Eijs, ``PyCryptodome documentation,''
+2024. [Online]. Available: \url{https://www.pycryptodome.org}
+\end{thebibliography}
+
+\end{document}

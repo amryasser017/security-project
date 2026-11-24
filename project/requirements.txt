@@ -1,0 +1,14 @@
+# CS401 Secure Audio Messenger - Python dependencies
+# Install with:  pip install -r requirements.txt
+
+pycryptodome>=3.20      # DES, RSA, SHA-256, signatures
+customtkinter>=5.2      # GUI
+sounddevice>=0.4        # microphone capture / playback  (needs PortAudio)
+soundfile>=0.12         # WAV encode/decode
+numpy>=1.24             # audio buffers
+matplotlib>=3.7         # ONLY for tools/make_figures.py (paper/slide charts)
+
+# Notes:
+# - On Linux, sounddevice needs the system PortAudio library:
+#       sudo apt-get install libportaudio2
+# - The crypto core and the text path work without the audio libraries.

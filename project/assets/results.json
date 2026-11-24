@@ -1,0 +1,80 @@
+{
+  "pattern_attack": {
+    "ecb_repeated_block_ratio": 0.9267578125,
+    "cbc_repeated_block_ratio": 0.0,
+    "plain_repeated_block_ratio": 0.9267578125
+  },
+  "timing": {
+    "rows": [
+      {
+        "bytes": 1000,
+        "des_enc_s": 4.599200008215121e-05,
+        "des_dec_s": 4.142199998113938e-05,
+        "rsa_enc_s": 0.0006028430000242224,
+        "rsa_dec_s": 0.004867194999974345,
+        "rsa_ciphertext_bytes": 1536
+      },
+      {
+        "bytes": 10000,
+        "des_enc_s": 0.00034350099997482175,
+        "des_dec_s": 0.00031806000004053203,
+        "rsa_enc_s": 0.0050794689999520415,
+        "rsa_dec_s": 0.043156791999990674,
+        "rsa_ciphertext_bytes": 13568
+      },
+      {
+        "bytes": 100000,
+        "des_enc_s": 0.003394256000092355,
+        "des_dec_s": 0.0032472259999849484,
+        "rsa_enc_s": 0.05018175199995767,
+        "rsa_dec_s": 0.43225548999998864,
+        "rsa_ciphertext_bytes": 134912
+      },
+      {
+        "bytes": 1920000,
+        "des_enc_s": 0.06521682000004603,
+        "des_dec_s": 0.062103456999921036,
+        "rsa_enc_s": 0.9970663899999863,
+        "rsa_dec_s": 8.364839213999971,
+        "rsa_ciphertext_bytes": 2587136
+      }
+    ],
+    "hybrid_60s_build_s": 0.06884250699999939,
+    "hybrid_60s_open_s": 0.06434882300004574
+  },
+  "sizes": {
+    "text": {
+      "payload": 31,
+      "IV + padding": 9,
+      "RSA-wrapped DES key": 256,
+      "RSA signature": 256,
+      "header + length fields": 108,
+      "total": 660
+    },
+    "voice": {
+      "payload": 1920044,
+      "IV + padding": 12,
+      "RSA-wrapped DES key": 256,
+      "RSA signature": 256,
+      "header + length fields": 114,
+      "total": 1920682
+    }
+  },
+  "brute_force_seconds": {
+    "DES (56-bit)": {
+      "1 laptop (10^7 keys/s)": 3602879701.8963966,
+      "GPU rig (10^10 keys/s)": 3602879.701896397,
+      "Dedicated hardware (10^12 keys/s)": 36028.79701896397
+    },
+    "3DES (112-bit)": {
+      "1 laptop (10^7 keys/s)": 2.5961484292674137e+26,
+      "GPU rig (10^10 keys/s)": 2.596148429267414e+23,
+      "Dedicated hardware (10^12 keys/s)": 2.596148429267414e+21
+    },
+    "AES-128": {
+      "1 laptop (10^7 keys/s)": 1.7014118346046922e+31,
+      "GPU rig (10^10 keys/s)": 1.7014118346046924e+28,
+      "Dedicated hardware (10^12 keys/s)": 1.7014118346046923e+26
+    }
+  }
+}

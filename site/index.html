@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Secure Voice Messenger</title>
+<meta name="description" content="CS401 Computer Security project: hybrid DES-CBC + RSA-OAEP + SHA-256/RSA signatures for one-minute voice messages, with a man-in-the-middle cryptanalysis study on three laptops.">
+<style>
+  :root {
+    --bg: #f7f8fa; --surface: #ffffff; --text: #1b1f24; --muted: #5b6470;
+    --border: #e2e5ea; --accent: #2a6fb0; --ok: #1e8449; --bad: #c0392b;
+    --warn: #b9770e; --code-bg: #f0f2f5; --on-accent: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f1216; --surface: #171b21; --text: #e6e9ee; --muted: #9aa4b1;
+      --border: #2a3039; --accent: #6aa9e9; --ok: #4cc47f; --bad: #ef6b5b;
+      --warn: #f0b04a; --code-bg: #1f252d; --on-accent: #0f1216;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1216; --surface: #171b21; --text: #e6e9ee; --muted: #9aa4b1;
+    --border: #2a3039; --accent: #6aa9e9; --ok: #4cc47f; --bad: #ef6b5b;
+    --warn: #f0b04a; --code-bg: #1f252d; --on-accent: #0f1216;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 0 16px; }
+  header { padding: 56px 0 32px; border-bottom: 1px solid var(--border); }
+  .eyebrow { color: var(--accent); font-weight: 600; letter-spacing: .04em; text-transform: uppercase; font-size: 13px; }
+  h1 { font-size: clamp(28px, 5vw, 42px); line-height: 1.15; margin: 8px 0 12px; }
+  h2 { font-size: 24px; margin: 0 0 12px; }
+  h3 { font-size: 17px; margin: 0 0 6px; }
+  p { margin: 0 0 12px; }
+  .lead { font-size: 18px; color: var(--muted); max-width: 720px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
+  .pill { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 4px 12px; font-size: 14px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .btn { display: inline-block; padding: 10px 16px; border-radius: 8px; text-decoration: none; font-weight: 600; border: 1px solid var(--border); color: var(--text); background: var(--surface); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  section { padding: 40px 0; border-bottom: 1px solid var(--border); }
+  .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .card .num { font-size: 13px; color: var(--muted); font-weight: 600; }
+  figure { margin: 18px 0 0; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  figure img { width: 100%; height: auto; display: block; border-radius: 6px; background: #fff; }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 8px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { font-size: 13px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  tr:last-child td { border-bottom: 0; }
+  .ok { color: var(--ok); font-weight: 600; }
+  .bad { color: var(--bad); font-weight: 600; }
+  .warn { color: var(--warn); font-weight: 600; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 14px; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+  pre { background: var(--code-bg); border: 1px solid var(--border); border-radius: 10px; padding: 14px; overflow-x: auto; margin: 8px 0 14px; }
+  pre code { background: none; padding: 0; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-top: 16px; }
+  .stat { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .stat b { display: block; font-size: 26px; }
+  .stat span { color: var(--muted); font-size: 14px; }
+  .note { border-left: 3px solid var(--warn); padding: 8px 14px; background: var(--surface); border-radius: 0 8px 8px 0; color: var(--muted); }
+  footer { padding: 28px 0 48px; color: var(--muted); font-size: 14px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="eyebrow">CS401 Computer Security · MSA University · Fall 2026</div>
+    <h1>Secure Voice Messenger: hybrid DES–RSA with a man-in-the-middle study</h1>
+    <p class="lead">A desktop app on three laptops: a Sender encrypts a one-minute voice
+      message, a Receiver verifies and plays it, and an Attacker in the middle tries
+      to read, change, replay, drop and hijack it.</p>
+    <div class="pills">
+      <span class="pill">DES-CBC</span><span class="pill">RSA-OAEP 2048</span>
+      <span class="pill">SHA-256 + RSA signature</span><span class="pill">Python · TCP sockets</span>
+      <span class="pill">25 automated tests</span>
+    </div>
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/amryasser017/security-project">Source code on GitHub</a>
+      <a class="btn" href="#run">Run it on 3 laptops</a>
+      <a class="btn" href="#results">Results</a>
+    </div>
+  </div>
+</header>
+
+<main>
+<section>
+  <div class="wrap">
+    <h2>The problem</h2>
+    <p>Voice notes travel over networks we don't control. Anyone on the path can
+      <b>read</b>, <b>modify</b>, <b>replay</b> or <b>drop</b> traffic, or
+      <b>swap public keys</b> during the handshake. Encryption alone stops only the first of these.</p>
+    <h2 style="margin-top:28px">Three cryptographic layers, applied in sequence</h2>
+    <div class="grid3">
+      <div class="card"><div class="num">LAYER 1 · CONFIDENTIALITY</div><h3>DES-CBC</h3>
+        <p>A fresh 56-bit key and random IV for every message. CBC chaining
+          <code>C<sub>i</sub> = E<sub>K</sub>(P<sub>i</sub> ⊕ C<sub>i−1</sub>)</code> hides repeated audio blocks.</p></div>
+      <div class="card"><div class="num">LAYER 2 · KEY EXCHANGE</div><h3>RSA-OAEP 2048</h3>
+        <p>Only the 8-byte DES key is encrypted with the Receiver's public key:
+          <code>c = m<sup>e</sup> mod n</code>. RSA never touches the 1.9 MB of audio.</p></div>
+      <div class="card"><div class="num">LAYER 3 · INTEGRITY + AUTHENTICITY</div><h3>SHA-256 + RSA signature</h3>
+        <p>The sender signs the header, the wrapped key and the ciphertext. A sequence
+          number inside the signed header blocks replays.</p></div>
+    </div>
+    <figure>
+      <img src="figures/architecture.png" alt="Architecture: Sender laptop to Attacker proxy to Receiver laptop over TCP, with the three crypto layers listed in each box" loading="lazy">
+      <figcaption>One program, three roles. The Receiver listens on TCP 12347; the Attacker's lab proxy listens on 9999.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Cryptanalysis: every attack, and what happened</h2>
+    <p>All attacks ran on our own three laptops and our own hotspot, through an
+      explicit relay the Sender was pointed at. No third-party traffic was involved.</p>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Attack</th><th>Type</th><th>Without protection</th><th>Our system</th></tr></thead>
+      <tbody>
+        <tr><td>Eavesdrop</td><td>Passive</td><td>Voice and text are readable</td><td class="ok">Only ciphertext; still delivered</td></tr>
+        <tr><td>Pattern (ECB)</td><td>Passive</td><td>92.7% of blocks repeat; shapes leak</td><td class="ok">CBC: 0% repeat</td></tr>
+        <tr><td>Modify one byte</td><td>Active</td><td>Silent corruption</td><td class="bad">REJECTED: signature invalid</td></tr>
+        <tr><td>Replay (same or new connection)</td><td>Active</td><td>Duplicate accepted</td><td class="bad">REJECTED: replay detected</td></tr>
+        <tr><td>Forged sender</td><td>Active</td><td>Accepted</td><td class="bad">REJECTED: signature invalid</td></tr>
+        <tr><td>Drop</td><td>Active</td><td>Message lost</td><td class="warn">Lost (availability, not crypto)</td></tr>
+        <tr><td>Public-key substitution</td><td>Active</td><td>Plaintext read</td><td class="warn">Read and accepted, but the fingerprints on the two screens don't match</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <figure>
+      <img src="figures/waveform_vs_ciphertext.png" alt="Waveform and spectrogram of a voice signal versus its DES-CBC ciphertext, which looks like white noise" loading="lazy">
+      <figcaption>Passive attack: what the eavesdropper "hears" is white noise.</figcaption>
+    </figure>
+    <figure>
+      <img src="figures/ecb_vs_cbc.png" alt="An image encrypted with DES-ECB still shows its shapes, while DES-CBC looks like random noise" loading="lazy">
+      <figcaption>Pattern attack: ECB leaks structure; CBC, which we use, hides it.</figcaption>
+    </figure>
+    <p class="note" style="margin-top:18px">Key substitution is the one attack the math can't catch by itself:
+      RSA is only as trustworthy as the public key you were given. Both screens show
+      key fingerprints, and the users compare them out loud. In production, certificates (PKI) do this automatically.</p>
+  </div>
+</section>
+
+<section id="results">
+  <div class="wrap">
+    <h2>Results</h2>
+    <div class="stats">
+      <div class="stat"><b>69 ms</b><span>to encrypt and sign a 60 s voice clip (1.92 MB)</span></div>
+      <div class="stat"><b>8.4 s</b><span>to decrypt the same clip if RSA encrypted it directly</span></div>
+      <div class="stat"><b>0.03%</b><span>crypto overhead on a voice message (638 B fixed)</span></div>
+      <div class="stat"><b>25 / 25</b><span>tests pass (15 unit, 10 integration)</span></div>
+    </div>
+    <figure>
+      <img src="figures/timing_des_vs_rsa.png" alt="Bar chart on a log scale: DES-CBC is one to two orders of magnitude faster than encrypting the payload with RSA-OAEP" loading="lazy">
+      <figcaption>Why hybrid: DES handles the data; RSA moves only the key.</figcaption>
+    </figure>
+    <figure>
+      <img src="figures/message_size_breakdown.png" alt="Frame composition for a text message and a 60 second voice message" loading="lazy">
+      <figcaption>Message-size breakdown for a text message and a 60 s voice message.</figcaption>
+    </figure>
+    <figure>
+      <img src="figures/des_brute_force.png" alt="Average brute-force time for DES, 3DES and AES-128 at three key-search rates" loading="lazy">
+      <figcaption>DES's 56-bit key is the weak point: about 10 hours on dedicated hardware. AES is the recommended upgrade.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<section id="run">
+  <div class="wrap">
+    <h2>Run it</h2>
+    <p>This is a desktop application (Python + CustomTkinter + TCP sockets + microphone),
+      so it runs on your laptops, not in the browser. This page is the project website.</p>
+<pre><code>git clone https://github.com/amryasser017/security-project.git
+cd security-project/project
+pip install -r requirements.txt
+python -m unittest discover tests -v     # 25 tests
+python -m gui.app                        # pick Sender / Receiver / Attacker</code></pre>
+    <p>Headless versions of each role:</p>
+<pre><code>python -m network.receiver                          # laptop B
+python -m network.mitm_proxy RECEIVER_IP passive    # laptop C (modes: passive | modify | drop | replay | keysub)
+python -m network.sender ATTACKER_IP 9999           # laptop A</code></pre>
+    <p>The step-by-step 3-laptop checklist is in
+      <a href="https://github.com/amryasser017/security-project/blob/HEAD/docs/DEMO_SCRIPT.md">docs/DEMO_SCRIPT.md</a>,
+      and the IEEE paper source is in <code>docs/paper/paper.tex</code>.</p>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    CS401 Computer Security course project · Faculty of Computer Science, October University for Modern Sciences and Arts (MSA).
+    The attacker component is a controlled classroom simulation, run only on the team's own devices and network.
+  </div>
+</footer>
+
+</body>
+</html>
