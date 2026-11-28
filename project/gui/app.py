@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import customtkinter as ctk
 from tkinter import filedialog
 
-from crypto import secure_message
+from crypto import secure_message, des_cipher
 from network.sender import SenderSession
 from network.receiver import ReceiverServer
 from network import mitm_proxy, scanner
