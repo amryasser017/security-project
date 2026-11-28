@@ -39,13 +39,78 @@ def audio_available():
 
 
 def record_wav_bytes(seconds: int = 60) -> bytes:
-    """Record from the default microphone and return WAV-encoded bytes."""
+    """Record a FIXED number of seconds from the default microphone and return
+    WAV-encoded bytes. (Kept for the CLI / tests; the GUI uses Recorder below.)"""
     import sounddevice as sd
 
     frames = sd.rec(int(seconds * SAMPLE_RATE), samplerate=SAMPLE_RATE,
                     channels=CHANNELS, dtype="int16")
     sd.wait()
     return samples_to_wav_bytes(frames)
+
+
+class Recorder:
+    """Press-to-start / press-to-stop microphone recorder (WhatsApp style).
+
+    Usage:
+        rec = Recorder(); rec.start()      # begins capturing
+        ...                                 # user talks for any length
+        wav_bytes = rec.stop()              # returns the WAV, or b'' if empty
+
+    It uses a non-blocking sounddevice InputStream and a callback that appends
+    each audio block to a list, so the GUI thread is never blocked while
+    recording. A hard cap (max_seconds) protects against a forgotten recording.
+    """
+
+    def __init__(self, max_seconds: int = 120):
+        self.max_seconds = max_seconds
+        self._stream = None
+        self._blocks = []
+        self._recording = False
+
+    def is_recording(self) -> bool:
+        return self._recording
+
+    def start(self):
+        import sounddevice as sd
+
+        if self._recording:
+            return
+        self._blocks = []
+        self._recording = True
+
+        def _callback(indata, frames, time_info, status):
+            # Copy the block (indata is reused by PortAudio) and stop if we hit
+            # the safety cap.
+            self._blocks.append(indata.copy())
+            total = sum(len(b) for b in self._blocks)
+            if total >= self.max_seconds * SAMPLE_RATE:
+                self._recording = False
+                raise sd.CallbackStop
+
+        self._stream = sd.InputStream(samplerate=SAMPLE_RATE, channels=CHANNELS,
+                                      dtype="int16", callback=_callback)
+        self._stream.start()
+
+    def elapsed_seconds(self) -> float:
+        return sum(len(b) for b in self._blocks) / float(SAMPLE_RATE)
+
+    def stop(self) -> bytes:
+        """Stop recording and return the WAV bytes (b'' if nothing captured)."""
+        import numpy as np
+
+        self._recording = False
+        if self._stream is not None:
+            try:
+                self._stream.stop()
+                self._stream.close()
+            except Exception:
+                pass
+            self._stream = None
+        if not self._blocks:
+            return b""
+        samples = np.concatenate(self._blocks, axis=0)
+        return samples_to_wav_bytes(samples)
 
 
 def samples_to_wav_bytes(samples, sample_rate: int = SAMPLE_RATE) -> bytes:
@@ -65,12 +130,28 @@ def wav_bytes_to_samples(wav_bytes: bytes):
 
 
 def play_wav_bytes(wav_bytes: bytes):
-    """Play WAV-encoded bytes through the default speakers."""
+    """Play WAV-encoded bytes through the default speakers (blocking)."""
     import sounddevice as sd
 
     data, sr = wav_bytes_to_samples(wav_bytes)
     sd.play(data, sr)
     sd.wait()
+
+
+def play_wav_async(wav_bytes: bytes):
+    """Start playback without blocking; returns at once. Call stop_playback()
+    to stop early. Used by the Receiver's Play/Stop toggle button."""
+    import sounddevice as sd
+
+    data, sr = wav_bytes_to_samples(wav_bytes)
+    sd.play(data, sr)
+
+
+def stop_playback():
+    """Stop any audio currently playing (no-op if nothing is playing)."""
+    import sounddevice as sd
+
+    sd.stop()
 
 
 def wav_duration_seconds(wav_bytes: bytes) -> float:

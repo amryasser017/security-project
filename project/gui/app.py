@@ -3,7 +3,7 @@ CS401 Secure Audio Messenger - GUI entry point.
 
 One program, run on all three laptops. At startup you pick a role:
   - Sender    : connect to a receiver (or to the MITM proxy) and send
-                text or a ~1-minute voice message.
+                text or a voice note (tap to record, tap again to stop + send).
   - Receiver  : listen, verify each message, and show ACCEPTED / REJECTED.
   - Attacker  : scan the lab subnet, run the MITM lab proxy in passive or
                 active mode, and watch what it can and cannot do.
@@ -38,7 +38,6 @@ AUDIO_OK, AUDIO_REASON = audio_util.audio_available()
 
 PORT = 12347
 PROXY_PORT = 9999
-VOICE_SECONDS = 60
 
 GREEN = "#2ecc71"
 RED = "#e74c3c"
@@ -124,6 +123,7 @@ class SenderScreen(ctk.CTkFrame):
         super().__init__(master)
         self.session = None
         self.busy = False
+        self.recorder = None          # audio_util.Recorder while recording
         ctk.CTkLabel(self, text="Sender", font=("Arial", 22, "bold")).pack(pady=(6, 4))
 
         row = ctk.CTkFrame(self); row.pack(pady=4)
@@ -144,20 +144,28 @@ class SenderScreen(ctk.CTkFrame):
         self.fp_mine = FingerprintPanel(self, "My own key  (Receiver's screen must show this as 'sender key')")
         self.fp_mine.pack(fill="x", padx=10, pady=2)
 
-        self.text = ctk.CTkEntry(self, width=440, placeholder_text="Type a text message")
-        self.text.pack(pady=(10, 4))
+        # --- Text row: type and send (or press Enter) ---
+        trow = ctk.CTkFrame(self, fg_color="transparent"); trow.pack(pady=(10, 4))
+        self.text = ctk.CTkEntry(trow, width=330, placeholder_text="Type a text message")
+        self.text.grid(row=0, column=0, padx=(0, 6))
         self.text.bind("<Return>", lambda _e: self.send_text())
-        btns = ctk.CTkFrame(self, fg_color="transparent"); btns.pack(pady=2)
-        ctk.CTkButton(btns, text="Send text", command=self.send_text).grid(row=0, column=0, padx=4)
-        ctk.CTkButton(btns, text="Send WAV file ...", command=self.send_wav_file).grid(row=0, column=1, padx=4)
-        if AUDIO_OK:
-            ctk.CTkButton(btns, text=f"Record {VOICE_SECONDS} s voice + send",
-                          command=self.send_voice).grid(row=0, column=2, padx=4)
-        else:
-            ctk.CTkLabel(self, text=f"(microphone unavailable - {AUDIO_REASON})",
-                         font=("Arial", 11), text_color=AMBER, wraplength=480).pack()
+        ctk.CTkButton(trow, text="Send", width=90, command=self.send_text).grid(row=0, column=1)
 
-        self.log = LogBox(self, width=500, height=170); self.log.pack(pady=8, fill="both", expand=True)
+        # --- Voice row: one toggle button, WhatsApp style ---
+        vrow = ctk.CTkFrame(self, fg_color="transparent"); vrow.pack(pady=4)
+        if AUDIO_OK:
+            self.voice_btn = ctk.CTkButton(vrow, text="\U0001F3A4  Record voice",
+                                           width=200, fg_color="#1e8449",
+                                           command=self.toggle_voice)
+            self.voice_btn.grid(row=0, column=0, padx=4)
+        else:
+            self.voice_btn = None
+            ctk.CTkLabel(vrow, text=f"(mic off: {AUDIO_REASON})", font=("Arial", 11),
+                         text_color=AMBER, wraplength=300).grid(row=0, column=0, padx=4)
+        ctk.CTkButton(vrow, text="Send WAV file", width=120,
+                      command=self.send_wav_file).grid(row=0, column=1, padx=4)
+
+        self.log = LogBox(self, width=500, height=150); self.log.pack(pady=8, fill="both", expand=True)
 
     # Run fn in a background thread, one job at a time.
     def _run_bg(self, fn):
@@ -222,17 +230,48 @@ class SenderScreen(ctk.CTkFrame):
                        f"voice file {os.path.basename(path)}")
         self._run_bg(job)
 
-    def send_voice(self):
+    def toggle_voice(self):
+        """One button: first click starts recording, second click stops and
+        sends. Any length of recording works (like a WhatsApp voice note)."""
+        if self.recorder is None:
+            self._start_recording()
+        else:
+            self._stop_and_send()
+
+    def _start_recording(self):
         if not self.session:
             self.log.write("Connect first.", "warn"); return
+        try:
+            self.recorder = audio_util.Recorder()
+            self.recorder.start()
+        except Exception as e:
+            self.recorder = None
+            self.log.write(f"Cannot start the microphone: {e}", "bad"); return
+        self.voice_btn.configure(text="⏹  Stop & send", fg_color="#c0392b")
+        self.log.write("Recording... press the button again to stop and send.", "info")
+        self._tick_timer()
+
+    def _tick_timer(self):
+        # Update the button with the elapsed seconds while recording.
+        if self.recorder is not None and self.recorder.is_recording():
+            secs = int(self.recorder.elapsed_seconds())
+            self.voice_btn.configure(text=f"⏹  Stop & send  ({secs}s)")
+            self.after(250, self._tick_timer)
+
+    def _stop_and_send(self):
+        rec = self.recorder
+        self.recorder = None
+        self.voice_btn.configure(text="\U0001F3A4  Record voice", fg_color="#1e8449")
         def job():
             try:
-                self.log.write(f"Recording {VOICE_SECONDS} s ... speak now.", "info")
-                wav = audio_util.record_wav_bytes(VOICE_SECONDS)
+                wav = rec.stop()
             except Exception as e:
                 self.log.write(f"Recording failed: {e}", "bad"); return
-            self.log.write("Recording finished, encrypting ...")
-            self._send(wav, secure_message.KIND_VOICE, f"{VOICE_SECONDS} s voice message")
+            if not wav:
+                self.log.write("Nothing was recorded.", "warn"); return
+            dur = audio_util.wav_duration_seconds(wav)
+            self.log.write(f"Recorded {dur:.1f}s, encrypting and sending ...", "info")
+            self._send(wav, secure_message.KIND_VOICE, f"{dur:.1f}s voice message")
         self._run_bg(job)
 
 
@@ -252,9 +291,14 @@ class ReceiverScreen(ctk.CTkFrame):
 
         self.banner = StatusBanner(self)
         self.banner.pack(fill="x", padx=10, pady=8)
-        self.log = LogBox(self, width=500, height=220); self.log.pack(pady=4, fill="both", expand=True)
+        self.log = LogBox(self, width=500, height=200); self.log.pack(pady=4, fill="both", expand=True)
+        self._playing = False
         if AUDIO_OK:
-            ctk.CTkButton(self, text="Play last accepted voice", command=self._play).pack(pady=6)
+            self.play_btn = ctk.CTkButton(self, text="▶  Play last voice",
+                                          command=self._toggle_play)
+            self.play_btn.pack(pady=6)
+        else:
+            self.play_btn = None
 
         self.fp_mine.set("generating RSA key ...")
         threading.Thread(target=self._start_server, daemon=True).start()
@@ -297,16 +341,38 @@ class ReceiverScreen(ctk.CTkFrame):
         self.banner.set(f"REJECTED  seq={seq}", RED)
         self.log.write(f"REJECTED seq={seq}  >>> {reason}", "bad")
 
-    def _play(self):
+    def _toggle_play(self):
+        """One button: play the last accepted voice, or stop it if playing."""
+        if self._playing:
+            self._playing = False
+            audio_util.stop_playback()
+            self.play_btn.configure(text="▶  Play last voice")
+            return
         if not self._last_voice:
             self.log.write("No voice message received yet.", "warn"); return
         voice = self._last_voice
+        try:
+            dur = audio_util.wav_duration_seconds(voice)
+        except Exception:
+            dur = 0
+        self._playing = True
+        self.play_btn.configure(text="⏹  Stop")
         def job():
             try:
-                audio_util.play_wav_bytes(voice)
+                audio_util.play_wav_async(voice)
             except Exception as e:
                 self.log.write(f"Playback failed: {e}", "bad")
+                self._playing = False
+                self.after(0, lambda: self.play_btn.configure(text="▶  Play last voice"))
+                return
+            # Reset the button when playback finishes on its own.
+            self.after(int(dur * 1000) + 300, self._reset_play)
         threading.Thread(target=job, daemon=True).start()
+
+    def _reset_play(self):
+        if self._playing:
+            self._playing = False
+            self.play_btn.configure(text="▶  Play last voice")
 
 
 # ----------------------------------------------------------------------------
@@ -324,40 +390,54 @@ class AttackerScreen(ctk.CTkFrame):
         super().__init__(master)
         self.proxy = None
         self._stolen_voice = None
+        self._my_ip = scanner.local_ip()
+        self.target = None            # the chosen receiver IP
         ctk.CTkLabel(self, text="Attacker  (MITM lab proxy)",
-                     font=("Arial", 22, "bold")).pack(pady=(6, 2))
-        ctk.CTkLabel(self, text=f"Own lab network only. Point the Sender at "
-                     f"{scanner.local_ip()}:{PROXY_PORT}.", font=("Arial", 12)).pack()
+                     font=("Arial", 22, "bold")).pack(pady=(6, 0))
+        ctk.CTkLabel(self, text=f"Tell the Sender to connect to  {self._my_ip}:{PROXY_PORT}",
+                     font=("Arial", 12), text_color=CYAN).pack(pady=(0, 4))
 
-        top = ctk.CTkFrame(self); top.pack(pady=6)
-        self.scan_btn = ctk.CTkButton(top, text="Scan my subnet", width=130, command=self.scan)
-        self.scan_btn.grid(row=0, column=0, padx=6, pady=6)
-        self.progress = ctk.CTkProgressBar(top, width=200); self.progress.set(0)
-        self.progress.grid(row=0, column=1, padx=6)
+        # --- Step 1: find the devices on the network ---
+        ctk.CTkLabel(self, text="1.  Find the devices on the network",
+                     font=("Arial", 13, "bold")).pack(anchor="w", padx=12)
+        top = ctk.CTkFrame(self, fg_color="transparent"); top.pack(fill="x", padx=12)
+        self.scan_btn = ctk.CTkButton(top, text="Scan network", width=120, command=self.scan)
+        self.scan_btn.grid(row=0, column=0, pady=4)
+        self.progress = ctk.CTkProgressBar(top, width=240); self.progress.set(0)
+        self.progress.grid(row=0, column=1, padx=10)
 
-        row = ctk.CTkFrame(self); row.pack(pady=4)
-        ctk.CTkLabel(row, text="Real receiver IP:").grid(row=0, column=0, padx=6, pady=6)
-        self.recv_ip = ctk.CTkEntry(row, width=150); self.recv_ip.insert(0, "127.0.0.1")
-        self.recv_ip.grid(row=0, column=1, padx=6)
-        ctk.CTkLabel(row, text="Mode:").grid(row=0, column=2, padx=6)
+        # Scrollable list of found hosts; each one is a button you click to target it.
+        self.hosts_box = ctk.CTkScrollableFrame(self, height=110,
+                                                label_text="Found devices (click the Receiver)")
+        self.hosts_box.pack(fill="x", padx=12, pady=(2, 6))
+
+        # --- Step 2: choose what to do, then start ---
+        ctk.CTkLabel(self, text="2.  Choose an attack and start",
+                     font=("Arial", 13, "bold")).pack(anchor="w", padx=12)
+        row = ctk.CTkFrame(self, fg_color="transparent"); row.pack(fill="x", padx=12)
+        self.target_lbl = ctk.CTkLabel(row, text="Target: (none - click a device above)",
+                                       font=("Arial", 12), text_color=AMBER)
+        self.target_lbl.grid(row=0, column=0, padx=(0, 10), sticky="w")
         self.mode = ctk.CTkOptionMenu(row, values=mitm_proxy.MODES, width=110,
                                       command=self._mode_changed)
-        self.mode.grid(row=0, column=3, padx=6)
+        self.mode.grid(row=0, column=1)
+        self.start_btn = ctk.CTkButton(row, text="Start", width=80, fg_color="#1e8449",
+                                       command=self.start)
+        self.start_btn.grid(row=0, column=2, padx=4)
+        ctk.CTkButton(row, text="Stop", width=70, fg_color="#922b21",
+                      command=self.stop).grid(row=0, column=3)
 
         self.help = ctk.CTkLabel(self, text=self.MODE_HELP[mitm_proxy.PASSIVE],
                                  font=("Arial", 12), text_color=AMBER, wraplength=500)
         self.help.pack(pady=2)
-
-        btns = ctk.CTkFrame(self, fg_color="transparent"); btns.pack(pady=4)
-        ctk.CTkButton(btns, text="Start proxy", fg_color="#1e8449",
-                      command=self.start).grid(row=0, column=0, padx=4)
-        ctk.CTkButton(btns, text="Stop proxy", fg_color="#922b21",
-                      command=self.stop).grid(row=0, column=1, padx=4)
         if AUDIO_OK:
-            ctk.CTkButton(btns, text="Play stolen voice",
-                          command=self._play_stolen).grid(row=0, column=2, padx=4)
+            ctk.CTkButton(self, text="Play stolen voice (keysub only)",
+                          command=self._play_stolen).pack(pady=(0, 2))
 
-        self.log = LogBox(self, width=500, height=250); self.log.pack(pady=6, fill="both", expand=True)
+        self.log = LogBox(self, width=500, height=150); self.log.pack(pady=6, fill="both", expand=True)
+
+        # On one laptop everything is 127.0.0.1, so offer it right away.
+        self._add_host_button("127.0.0.1", localhost=True)
 
     def _mode_changed(self, mode):
         self.help.configure(text=self.MODE_HELP[mode])
@@ -367,20 +447,42 @@ class AttackerScreen(ctk.CTkFrame):
             if mode == mitm_proxy.KEYSUB:
                 self.log.write("keysub needs the Sender to RECONNECT to take effect.", "warn")
 
+    def _add_host_button(self, ip, me=False, localhost=False):
+        label = ip
+        if localhost:
+            label = f"{ip}  (same laptop - testing)"
+        elif me:
+            label = f"{ip}  (me - the attacker)"
+        btn = ctk.CTkButton(self.hosts_box, text=label, anchor="w", height=26,
+                            fg_color="transparent", border_width=1,
+                            command=lambda: self._pick_host(ip))
+        btn.pack(fill="x", pady=2)
+
+    def _pick_host(self, ip):
+        """Click a device in the list to make it the attack target."""
+        self.target = ip
+        self.target_lbl.configure(text=f"Target: {ip}", text_color=GREEN)
+        self.log.write(f"Target set to {ip}. Now pick a mode and press Start.", "info")
+
     def scan(self):
-        self.scan_btn.configure(state="disabled")
+        self.scan_btn.configure(state="disabled", text="Scanning...")
+        for w in self.hosts_box.winfo_children():  # clear old results
+            w.destroy()
         def progress(done, total):
             self.after(0, lambda: self.progress.set(done / total))
         def worker():
             try:
-                self.log.write("Scanning local /24 (ping only) ...", "info")
+                self.log.write("Scanning the network (ping only) ...", "info")
                 me, hosts = scanner.scan_subnet(progress)
-                self.log.write(f"This machine: {me}")
-                for h in hosts:
-                    self.log.write(f"  live host: {h}" + ("  (me)" if h == me else ""))
-                self.log.write(f"{len(hosts)} live host(s).", "info")
+                self.log.write(f"Found {len(hosts)} device(s) on your network.", "info")
+                def show():
+                    self._add_host_button("127.0.0.1", localhost=True)
+                    for h in hosts:
+                        self._add_host_button(h, me=(h == me))
+                self.after(0, show)
             finally:
-                self.after(0, lambda: self.scan_btn.configure(state="normal"))
+                self.after(0, lambda: self.scan_btn.configure(
+                    state="normal", text="Scan network"))
         threading.Thread(target=worker, daemon=True).start()
 
     def _observe(self, direction, raw, note):
@@ -391,14 +493,17 @@ class AttackerScreen(ctk.CTkFrame):
 
     def start(self):
         if self.proxy:
-            self.log.write("Already running.", "warn"); return
+            self.log.write("Already running. Stop it first to change target.", "warn"); return
+        if not self.target:
+            self.log.write("Pick the Receiver device from the list above first.", "warn"); return
         try:
             self.proxy = mitm_proxy.MitmProxy(
-                self.recv_ip.get().strip(), receiver_port=PORT, listen_port=PROXY_PORT,
+                self.target, receiver_port=PORT, listen_port=PROXY_PORT,
                 mode=self.mode.get(), on_observe=self._observe)
             self.proxy.start(background=True)
-            self.log.write(f"Proxy listening on :{PROXY_PORT} -> "
-                           f"{self.recv_ip.get().strip()}:{PORT}, mode={self.mode.get()}.", "info")
+            self.log.write(f"Proxy ON :{PROXY_PORT} -> {self.target}:{PORT}, "
+                           f"mode={self.mode.get()}. Point the Sender at "
+                           f"{self._my_ip}:{PROXY_PORT}.", "info")
         except OSError as e:
             self.proxy = None
             self.log.write(f"Cannot start proxy: {e}", "bad")
@@ -420,8 +525,8 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("CS401 Secure Audio Messenger")
-        self.geometry("600x760")
-        self.minsize(560, 640)
+        self.geometry("540x720")
+        self.minsize(520, 600)
         self.current = None
         self._show(RolePicker(self, self.pick))
 

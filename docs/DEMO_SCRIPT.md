@@ -63,15 +63,19 @@ and this demo should only run on your own network. Total time is about 15 minute
    - "Receiver key I received" on A = "My public key" on B ✔
    - "My own key" on A = "Sender key I received" on B ✔
 4. Send a text message → B shows a **green ACCEPTED** with the text.
-5. **Record 60 s voice + send** (speak for a minute) → B shows **ACCEPTED
-   voice: 60.0 s** → click **Play last accepted voice**.
+5. Click **🎤 Record voice**, talk for a bit, then click **⏹ Stop & send**
+   (any length works, like a WhatsApp voice note). B shows **ACCEPTED (voice)** →
+   click **▶ Play last voice** (click it again to stop).
 
 ## 3. Start the attacker (laptop C)
 
 1. **C:** `python -m gui.app` → **Attacker**.
-2. Click **Scan my subnet**. Confirm that `RECEIVER_IP` and A's IP appear in the
-   list (Windows laptops may not answer ping; that's fine).
-3. Real receiver IP = `RECEIVER_IP`, Mode = **passive** → **Start proxy**.
+2. Click **Scan network**. The devices it finds appear as a clickable list.
+   **Click the Receiver laptop's IP** in that list → "Target: RECEIVER_IP" turns green.
+   (Windows laptops may not answer ping; if the Receiver doesn't show up, click
+   `127.0.0.1` only when testing on one laptop, otherwise retry the scan or use a
+   phone hotspot.)
+3. Mode = **passive** → **Start**.
 4. **A:** change Target to `ATTACKER_IP`, Port to **9999**, then **Connect**
    (this reconnects through the proxy).
 5. Fingerprints still match (step 2.3) — a passive relay cannot change keys.
@@ -135,9 +139,9 @@ message, so there is no need to reconnect for these three.
 |---------|-----|
 | `Connect failed: timed out` | Wrong IP, firewall not open (step 0.5), or the hotspot has client isolation — use a phone hotspot or a home router |
 | `Connect failed: Connection refused` | Receiver/proxy not started yet, or wrong port (12347 direct, 9999 proxy) |
-| Proxy log: `cannot reach receiver` | Wrong "Real receiver IP" on C, or B's firewall |
+| Proxy log: `cannot reach receiver` | Wrong device picked as Target on C, or B's firewall |
 | `Cannot listen on port 12347` | Another copy of the Receiver is already running — close it |
-| Voice button missing | `audio_available()` is False — install PortAudio / allow the microphone, or use **Send WAV file ...** |
+| Voice button missing | audio is off — allow the microphone, or use **Send WAV file** |
 | keysub does nothing | Select keysub **before** pressing Connect on A |
 
 ## 9. Capture for submission
