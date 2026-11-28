@@ -154,6 +154,19 @@ def stop_playback():
     sd.stop()
 
 
+def bytes_to_noise_wav(raw: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
+    """Reinterpret arbitrary bytes (e.g. intercepted ciphertext) as 16-bit PCM
+    samples and wrap them as a WAV, so the attacker can 'play the ciphertext'
+    and hear that it is just white noise -> confidentiality holds."""
+    import numpy as np
+
+    n = (len(raw) // 2) * 2          # must be whole int16 samples
+    if n == 0:
+        raw = b"\x00\x00"; n = 2
+    samples = np.frombuffer(raw[:n], dtype=np.int16)
+    return samples_to_wav_bytes(samples, sample_rate)
+
+
 def wav_duration_seconds(wav_bytes: bytes) -> float:
     data, sr = wav_bytes_to_samples(wav_bytes)
     return len(data) / float(sr)

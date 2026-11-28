@@ -139,6 +139,13 @@ class SenderScreen(ctk.CTkFrame):
                      f"port {PROXY_PORT} = through the Attacker's proxy",
                      font=("Arial", 11)).pack()
 
+        # DEMO toggle: use a tiny DES keyspace so the Attacker can brute-force
+        # the key live. Off = normal secure key. Takes effect on next Connect.
+        self.weak_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(self, text="Demo: weak DES key (let the attacker "
+                        "brute-force it live)", variable=self.weak_var,
+                        font=("Arial", 11)).pack(pady=(4, 0))
+
         self.fp_recv = FingerprintPanel(self, "Receiver key I received  (must match the Receiver's screen)")
         self.fp_recv.pack(fill="x", padx=10, pady=(8, 2))
         self.fp_mine = FingerprintPanel(self, "My own key  (Receiver's screen must show this as 'sender key')")
@@ -186,7 +193,11 @@ class SenderScreen(ctk.CTkFrame):
                 if self.session:
                     self.session.close()
                 self.log.write(f"Generating RSA-2048 key pair and connecting to {host}:{port} ...")
-                session = SenderSession()
+                weak_bits = 16 if self.weak_var.get() else 0
+                session = SenderSession(weak_key_bits=weak_bits)
+                if weak_bits:
+                    self.log.write("DEMO weak-key mode ON: DES key is only "
+                                   f"2^{weak_bits} - brute-forceable.", "warn")
                 fp = session.connect(host, int(port))
                 self.session = session
                 self.fp_recv.set(fp, CYAN)
@@ -377,96 +388,143 @@ class ReceiverScreen(ctk.CTkFrame):
 
 # ----------------------------------------------------------------------------
 class AttackerScreen(ctk.CTkFrame):
-    MODE_HELP = {
-        mitm_proxy.PASSIVE: "Passive: forward + log. You only see ciphertext.",
-        mitm_proxy.MODIFY: "Active: flip a ciphertext byte -> Receiver: Signature invalid.",
-        mitm_proxy.DROP: "Active: swallow messages -> Receiver gets nothing.",
-        mitm_proxy.REPLAY: "Active: send each message twice -> Receiver: Replay detected.",
-        mitm_proxy.KEYSUB: "Active: swap public keys at handshake. Select BEFORE the "
-                           "Sender connects. Detected only by fingerprint mismatch.",
-    }
+    """Two clear attacks instead of five jargon modes:
+    - Passive (listen): forward + log; play the ciphertext as noise; try a
+      live brute-force of the DES key (works if the Sender is in weak-key demo).
+    - Active (take over): swap the public keys at the handshake, read/hear the
+      real message, and inject your OWN text or voice that the receiver accepts.
+    """
 
     def __init__(self, master):
         super().__init__(master)
         self.proxy = None
-        self._stolen_voice = None
+        self.target = None
         self._my_ip = scanner.local_ip()
-        self.target = None            # the chosen receiver IP
+        self._last_body = None        # DES body (IV+ciphertext) of last message
+        self._stolen_voice = None     # last real voice decrypted (active)
+        self._attack = mitm_proxy.PASSIVE
+        self.inject_recorder = None
+        self._noise_playing = False
+        self._real_playing = False
+        self._brute_stop = False
+
         ctk.CTkLabel(self, text="Attacker  (MITM lab proxy)",
-                     font=("Arial", 22, "bold")).pack(pady=(6, 0))
+                     font=("Arial", 20, "bold")).pack(pady=(4, 0))
         ctk.CTkLabel(self, text=f"Tell the Sender to connect to  {self._my_ip}:{PROXY_PORT}",
-                     font=("Arial", 12), text_color=CYAN).pack(pady=(0, 4))
+                     font=("Arial", 12), text_color=CYAN).pack()
 
-        # --- Step 1: find the devices on the network ---
-        ctk.CTkLabel(self, text="1.  Find the devices on the network",
-                     font=("Arial", 13, "bold")).pack(anchor="w", padx=12)
+        # --- Step 1: scan + pick the receiver ---
+        ctk.CTkLabel(self, text="1.  Find the devices, then click the Receiver",
+                     font=("Arial", 12, "bold")).pack(anchor="w", padx=12, pady=(6, 0))
         top = ctk.CTkFrame(self, fg_color="transparent"); top.pack(fill="x", padx=12)
-        self.scan_btn = ctk.CTkButton(top, text="Scan network", width=120, command=self.scan)
-        self.scan_btn.grid(row=0, column=0, pady=4)
-        self.progress = ctk.CTkProgressBar(top, width=240); self.progress.set(0)
-        self.progress.grid(row=0, column=1, padx=10)
-
-        # Scrollable list of found hosts; each one is a button you click to target it.
-        self.hosts_box = ctk.CTkScrollableFrame(self, height=110,
+        self.scan_btn = ctk.CTkButton(top, text="Scan network", width=110, command=self.scan)
+        self.scan_btn.grid(row=0, column=0, pady=2)
+        self.progress = ctk.CTkProgressBar(top, width=170); self.progress.set(0)
+        self.progress.grid(row=0, column=1, padx=8)
+        self.target_lbl = ctk.CTkLabel(top, text="Target: none", text_color=AMBER)
+        self.target_lbl.grid(row=0, column=2, padx=6)
+        self.hosts_box = ctk.CTkScrollableFrame(self, height=74,
                                                 label_text="Found devices (click the Receiver)")
-        self.hosts_box.pack(fill="x", padx=12, pady=(2, 6))
+        self.hosts_box.pack(fill="x", padx=12, pady=2)
 
-        # --- Step 2: choose what to do, then start ---
-        ctk.CTkLabel(self, text="2.  Choose an attack and start",
-                     font=("Arial", 13, "bold")).pack(anchor="w", padx=12)
-        row = ctk.CTkFrame(self, fg_color="transparent"); row.pack(fill="x", padx=12)
-        self.target_lbl = ctk.CTkLabel(row, text="Target: (none - click a device above)",
-                                       font=("Arial", 12), text_color=AMBER)
-        self.target_lbl.grid(row=0, column=0, padx=(0, 10), sticky="w")
-        self.mode = ctk.CTkOptionMenu(row, values=mitm_proxy.MODES, width=110,
-                                      command=self._mode_changed)
-        self.mode.grid(row=0, column=1)
-        self.start_btn = ctk.CTkButton(row, text="Start", width=80, fg_color="#1e8449",
-                                       command=self.start)
-        self.start_btn.grid(row=0, column=2, padx=4)
-        ctk.CTkButton(row, text="Stop", width=70, fg_color="#922b21",
-                      command=self.stop).grid(row=0, column=3)
+        # --- Step 2: choose the attack ---
+        ctk.CTkLabel(self, text="2.  Choose an attack, then Start",
+                     font=("Arial", 12, "bold")).pack(anchor="w", padx=12, pady=(4, 0))
+        self.attack_seg = ctk.CTkSegmentedButton(
+            self, values=["Passive (listen)", "Active (take over)"],
+            command=self._attack_changed)
+        self.attack_seg.set("Passive (listen)")
+        self.attack_seg.pack(padx=12, pady=2, fill="x")
 
-        self.help = ctk.CTkLabel(self, text=self.MODE_HELP[mitm_proxy.PASSIVE],
-                                 font=("Arial", 12), text_color=AMBER, wraplength=500)
-        self.help.pack(pady=2)
+        actrow = ctk.CTkFrame(self, fg_color="transparent"); actrow.pack(pady=3)
+        self.start_btn = ctk.CTkButton(actrow, text="Start attack", width=110,
+                                       fg_color="#1e8449", command=self.start)
+        self.start_btn.grid(row=0, column=0, padx=4)
+        ctk.CTkButton(actrow, text="Stop", width=70, fg_color="#922b21",
+                      command=self.stop).grid(row=0, column=1, padx=4)
+
+        # --- Passive tools (shown for the Passive attack) ---
+        self.passive_box = ctk.CTkFrame(self)
+        ctk.CTkLabel(self.passive_box, text="You only see ciphertext. Hear it as "
+                     "noise, or try to crack the key.", font=("Arial", 11),
+                     text_color=AMBER, wraplength=480).pack(anchor="w", padx=8, pady=(6, 2))
+        pr = ctk.CTkFrame(self.passive_box, fg_color="transparent"); pr.pack(pady=2)
         if AUDIO_OK:
-            ctk.CTkButton(self, text="Play stolen voice (keysub only)",
-                          command=self._play_stolen).pack(pady=(0, 2))
+            self.noise_btn = ctk.CTkButton(pr, text="▶ Play intercepted as noise",
+                                           width=210, command=self._toggle_noise)
+            self.noise_btn.grid(row=0, column=0, padx=4)
+        ctk.CTkButton(pr, text="Corrupt next message", width=170,
+                      command=self._corrupt).grid(row=0, column=1, padx=4)
+        pr2 = ctk.CTkFrame(self.passive_box, fg_color="transparent"); pr2.pack(pady=(2, 6))
+        self.brute_btn = ctk.CTkButton(pr2, text="Brute-force DES key", width=170,
+                                       command=self._brute)
+        self.brute_btn.grid(row=0, column=0, padx=4)
+        self.brute_progress = ctk.CTkProgressBar(pr2, width=150); self.brute_progress.set(0)
+        self.brute_progress.grid(row=0, column=1, padx=4)
 
-        self.log = LogBox(self, width=500, height=150); self.log.pack(pady=6, fill="both", expand=True)
+        # --- Active tools (shown for the Active attack) ---
+        self.active_box = ctk.CTkFrame(self)
+        ctk.CTkLabel(self.active_box, text="You hold the keys: read the real message, "
+                     "and send your own that the receiver accepts.",
+                     font=("Arial", 11), text_color=AMBER, wraplength=480).pack(
+                     anchor="w", padx=8, pady=(6, 2))
+        ar = ctk.CTkFrame(self.active_box, fg_color="transparent"); ar.pack(pady=2)
+        self.inject_text = ctk.CTkEntry(ar, width=250,
+                                        placeholder_text="Type a message to send AS the sender")
+        self.inject_text.grid(row=0, column=0, padx=4)
+        self.inject_text.bind("<Return>", lambda _e: self._inject_text())
+        ctk.CTkButton(ar, text="Send instead", width=110,
+                      command=self._inject_text).grid(row=0, column=1, padx=4)
+        ar2 = ctk.CTkFrame(self.active_box, fg_color="transparent"); ar2.pack(pady=(2, 6))
+        if AUDIO_OK:
+            self.inject_voice_btn = ctk.CTkButton(ar2, text="\U0001F3A4 Record voice to inject",
+                                                  width=210, fg_color="#1e8449",
+                                                  command=self._toggle_inject_voice)
+            self.inject_voice_btn.grid(row=0, column=0, padx=4)
+            self.play_real_btn = ctk.CTkButton(ar2, text="▶ Play real voice",
+                                               width=150, command=self._toggle_real_voice)
+            self.play_real_btn.grid(row=0, column=1, padx=4)
 
-        # On one laptop everything is 127.0.0.1, so offer it right away.
+        self.passive_box.pack(fill="x", padx=12, pady=2)   # Passive is the default
+
+        self.log = LogBox(self, width=500, height=110); self.log.pack(pady=4, fill="both", expand=True)
         self._add_host_button("127.0.0.1", localhost=True)
 
-    def _mode_changed(self, mode):
-        self.help.configure(text=self.MODE_HELP[mode])
+    # ---- attack type switch -------------------------------------------------
+    def _attack_changed(self, label):
         if self.proxy:
-            self.proxy.mode = mode  # takes effect on the next message
-            self.log.write(f"Mode switched to {mode}.", "info")
-            if mode == mitm_proxy.KEYSUB:
-                self.log.write("keysub needs the Sender to RECONNECT to take effect.", "warn")
+            self.log.write("Stop the current attack before switching.", "warn")
+            self.attack_seg.set("Passive (listen)" if self._attack == mitm_proxy.PASSIVE
+                                else "Active (take over)")
+            return
+        if label.startswith("Passive"):
+            self._attack = mitm_proxy.PASSIVE
+            self.active_box.pack_forget()
+            self.passive_box.pack(fill="x", padx=12, pady=2)
+        else:
+            self._attack = mitm_proxy.KEYSUB
+            self.passive_box.pack_forget()
+            self.active_box.pack(fill="x", padx=12, pady=2)
 
+    # ---- host list ----------------------------------------------------------
     def _add_host_button(self, ip, me=False, localhost=False):
         label = ip
         if localhost:
             label = f"{ip}  (same laptop - testing)"
         elif me:
             label = f"{ip}  (me - the attacker)"
-        btn = ctk.CTkButton(self.hosts_box, text=label, anchor="w", height=26,
-                            fg_color="transparent", border_width=1,
-                            command=lambda: self._pick_host(ip))
-        btn.pack(fill="x", pady=2)
+        ctk.CTkButton(self.hosts_box, text=label, anchor="w", height=24,
+                      fg_color="transparent", border_width=1,
+                      command=lambda: self._pick_host(ip)).pack(fill="x", pady=2)
 
     def _pick_host(self, ip):
-        """Click a device in the list to make it the attack target."""
         self.target = ip
         self.target_lbl.configure(text=f"Target: {ip}", text_color=GREEN)
-        self.log.write(f"Target set to {ip}. Now pick a mode and press Start.", "info")
+        self.log.write(f"Target set to {ip}.", "info")
 
     def scan(self):
         self.scan_btn.configure(state="disabled", text="Scanning...")
-        for w in self.hosts_box.winfo_children():  # clear old results
+        for w in self.hosts_box.winfo_children():
             w.destroy()
         def progress(done, total):
             self.after(0, lambda: self.progress.set(done / total))
@@ -474,50 +532,175 @@ class AttackerScreen(ctk.CTkFrame):
             try:
                 self.log.write("Scanning the network (ping only) ...", "info")
                 me, hosts = scanner.scan_subnet(progress)
-                self.log.write(f"Found {len(hosts)} device(s) on your network.", "info")
+                self.log.write(f"Found {len(hosts)} device(s).", "info")
                 def show():
                     self._add_host_button("127.0.0.1", localhost=True)
                     for h in hosts:
                         self._add_host_button(h, me=(h == me))
                 self.after(0, show)
             finally:
-                self.after(0, lambda: self.scan_btn.configure(
-                    state="normal", text="Scan network"))
+                self.after(0, lambda: self.scan_btn.configure(state="normal", text="Scan network"))
         threading.Thread(target=worker, daemon=True).start()
 
+    # ---- proxy lifecycle ----------------------------------------------------
     def _observe(self, direction, raw, note):
         tag = {"attack": "bad", "stolen": "bad", "error": "warn"}.get(direction)
         self.log.write(f"[{direction}] {note}", tag)
-        if direction == "stolen" and raw[:4] == b"RIFF":  # a decrypted WAV
+        if direction == "send->recv" and note.startswith("data msg"):
+            try:
+                self._last_body = secure_message.parse_message(raw[4:])["body"]
+            except Exception:
+                pass
+        if direction == "stolen" and raw[:4] == b"RIFF":
             self._stolen_voice = raw
 
     def start(self):
         if self.proxy:
-            self.log.write("Already running. Stop it first to change target.", "warn"); return
+            self.log.write("Already running. Press Stop first.", "warn"); return
         if not self.target:
-            self.log.write("Pick the Receiver device from the list above first.", "warn"); return
+            self.log.write("Pick the Receiver from the list above first.", "warn"); return
         try:
             self.proxy = mitm_proxy.MitmProxy(
                 self.target, receiver_port=PORT, listen_port=PROXY_PORT,
-                mode=self.mode.get(), on_observe=self._observe)
+                mode=self._attack, on_observe=self._observe)
             self.proxy.start(background=True)
-            self.log.write(f"Proxy ON :{PROXY_PORT} -> {self.target}:{PORT}, "
-                           f"mode={self.mode.get()}. Point the Sender at "
-                           f"{self._my_ip}:{PROXY_PORT}.", "info")
+            name = "Passive (listen)" if self._attack == mitm_proxy.PASSIVE else "Active (take over)"
+            self.log.write(f"{name} attack ON. Point the Sender at "
+                           f"{self._my_ip}:{PROXY_PORT} and (re)connect.", "info")
+            if self._attack == mitm_proxy.KEYSUB:
+                self.log.write("The Sender must Connect AGAIN now (new handshake).", "warn")
         except OSError as e:
             self.proxy = None
-            self.log.write(f"Cannot start proxy: {e}", "bad")
+            self.log.write(f"Cannot start: {e}", "bad")
 
     def stop(self):
         if self.proxy:
             self.proxy.stop(); self.proxy = None
-            self.log.write("Proxy stopped.", "info")
+            self.log.write("Attack stopped.", "info")
 
-    def _play_stolen(self):
+    # ---- passive tools ------------------------------------------------------
+    def _corrupt(self):
+        if not self.proxy or self._attack != mitm_proxy.PASSIVE:
+            self.log.write("Start the Passive attack first.", "warn"); return
+        self.proxy.corrupt_once = True
+        self.log.write("Next message from the Sender will be corrupted -> "
+                       "Receiver should REJECT it.", "info")
+
+    def _toggle_noise(self):
+        if self._noise_playing:
+            self._noise_playing = False
+            audio_util.stop_playback()
+            self.noise_btn.configure(text="▶ Play intercepted as noise"); return
+        if not self._last_body:
+            self.log.write("No message intercepted yet - send one first.", "warn"); return
+        wav = audio_util.bytes_to_noise_wav(self._last_body)
+        dur = audio_util.wav_duration_seconds(wav)
+        self._noise_playing = True
+        self.noise_btn.configure(text="⏹ Stop noise")
+        def job():
+            try:
+                audio_util.play_wav_async(wav)
+            except Exception as e:
+                self.log.write(f"Playback failed: {e}", "bad")
+            self.after(int(dur * 1000) + 300, self._reset_noise)
+        threading.Thread(target=job, daemon=True).start()
+
+    def _reset_noise(self):
+        self._noise_playing = False
+        if AUDIO_OK:
+            self.noise_btn.configure(text="▶ Play intercepted as noise")
+
+    def _brute(self):
+        if not self._last_body:
+            self.log.write("Intercept a message first (send one from the Sender).", "warn"); return
+        if self.brute_btn.cget("text") == "Stop":
+            self._brute_stop = True; return
+        body = self._last_body
+        self._brute_stop = False
+        self.brute_btn.configure(text="Stop")
+        def progress(done, total):
+            self.after(0, lambda: self.brute_progress.set(done / total))
+        def job():
+            import time as _t
+            bits = des_cipher.DEFAULT_WEAK_BITS
+            self.log.write(f"Brute-forcing DES over 2^{bits} keys ...", "info")
+            t0 = _t.time()
+            res = des_cipher.brute_force_cbc(body, bits, progress=progress,
+                                             should_stop=lambda: self._brute_stop)
+            dt = _t.time() - t0
+            if res is None:
+                if self._brute_stop:
+                    self.log.write("Brute-force cancelled.", "warn")
+                else:
+                    self.log.write("Key NOT found. Is the Sender in 'weak DES key' "
+                                   "demo mode? Real 56-bit DES would take years.", "warn")
+            else:
+                key, pt, tries = res
+                if pt[:4] == b"RIFF":
+                    self._stolen_voice = pt
+                    self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! Recovered a "
+                                   f"voice message ({len(pt):,} bytes).", "bad")
+                else:
+                    txt = pt.decode("utf-8", "replace")
+                    self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! "
+                                   f"Key={key.hex()}  Message: {txt!r}", "bad")
+            self.after(0, lambda: self.brute_btn.configure(text="Brute-force DES key"))
+            self.after(0, lambda: self.brute_progress.set(0))
+        threading.Thread(target=job, daemon=True).start()
+
+    # ---- active tools -------------------------------------------------------
+    def _inject_text(self):
+        if not self.proxy or self._attack != mitm_proxy.KEYSUB:
+            self.log.write("Switch to the Active attack and Start it first.", "warn"); return
+        msg = self.inject_text.get()
+        if not msg:
+            return
+        self.proxy.inject_message(msg.encode("utf-8"), secure_message.KIND_TEXT)
+
+    def _toggle_inject_voice(self):
+        if self.inject_recorder is None:
+            if not self.proxy or self._attack != mitm_proxy.KEYSUB:
+                self.log.write("Switch to the Active attack and Start it first.", "warn"); return
+            try:
+                self.inject_recorder = audio_util.Recorder(); self.inject_recorder.start()
+            except Exception as e:
+                self.inject_recorder = None
+                self.log.write(f"Mic error: {e}", "bad"); return
+            self.inject_voice_btn.configure(text="⏹ Stop & inject", fg_color="#c0392b")
+            self.log.write("Recording a fake voice to inject...", "info")
+        else:
+            rec = self.inject_recorder; self.inject_recorder = None
+            self.inject_voice_btn.configure(text="\U0001F3A4 Record voice to inject", fg_color="#1e8449")
+            def job():
+                wav = rec.stop()
+                if not wav:
+                    self.log.write("Nothing recorded.", "warn"); return
+                self.proxy.inject_message(wav, secure_message.KIND_VOICE)
+            threading.Thread(target=job, daemon=True).start()
+
+    def _toggle_real_voice(self):
+        if self._real_playing:
+            self._real_playing = False
+            audio_util.stop_playback()
+            self.play_real_btn.configure(text="▶ Play real voice"); return
         if not self._stolen_voice:
-            self.log.write("Nothing stolen yet (only possible in keysub mode).", "warn"); return
+            self.log.write("No real voice stolen yet (Active attack, then Sender sends a voice).", "warn"); return
         voice = self._stolen_voice
-        threading.Thread(target=lambda: audio_util.play_wav_bytes(voice), daemon=True).start()
+        dur = audio_util.wav_duration_seconds(voice)
+        self._real_playing = True
+        self.play_real_btn.configure(text="⏹ Stop")
+        def job():
+            try:
+                audio_util.play_wav_async(voice)
+            except Exception as e:
+                self.log.write(f"Playback failed: {e}", "bad")
+            self.after(int(dur * 1000) + 300, self._reset_real)
+        threading.Thread(target=job, daemon=True).start()
+
+    def _reset_real(self):
+        self._real_playing = False
+        if AUDIO_OK:
+            self.play_real_btn.configure(text="▶ Play real voice")
 
 
 # ----------------------------------------------------------------------------

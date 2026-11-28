@@ -173,6 +173,24 @@ class TestKnownAnswerAndKeys(unittest.TestCase):
         with self.assertRaises(ValueError):
             rsa_keyexchange.decrypt_des_key(enc, other_priv)
 
+    def test_16_weak_key_brute_force_recovers_message(self):
+        """Case 16 (brute force): a message encrypted with the DEMO weak DES key
+        can be recovered by trying every key in the small keyspace. (A real
+        56-bit key would be infeasible; see assets/des_brute_force.png.)"""
+        key = des_cipher.generate_weak_des_key(16)
+        blob = des_cipher.encrypt_cbc(b"attack at dawn", key)
+        res = des_cipher.brute_force_cbc(blob, 16)
+        self.assertIsNotNone(res)
+        found_key, plaintext, tries = res
+        self.assertEqual(plaintext, b"attack at dawn")   # message recovered
+        self.assertGreater(tries, 0)
+
+    def test_17_secure_key_not_in_weak_space(self):
+        """Case 17: a normal secure key is NOT in the weak keyspace, so the
+        demo brute-forcer does not find it (confidentiality holds)."""
+        blob = des_cipher.encrypt_cbc(b"secret", des_cipher.generate_des_key())
+        self.assertIsNone(des_cipher.brute_force_cbc(blob, 14))
+
     def test_15_fingerprints_differ_for_different_keys(self):
         """Case 15: fingerprints are stable for one key and different for
         another - the basis of detecting key substitution."""

@@ -28,11 +28,14 @@ from network import protocol
 
 
 class SenderSession:
-    def __init__(self):
+    def __init__(self, weak_key_bits: int = 0):
         self.sock = None
         self.receiver_pub = None
         self.my_priv, self.my_pub = rsa_keyexchange.generate_rsa_keypair(2048)
         self.seq = 0
+        # weak_key_bits > 0 switches on the DEMO weak-key mode, so the attacker
+        # can brute-force the DES key live. 0 = normal, secure 64-bit key.
+        self.weak_key_bits = weak_key_bits
 
     def my_fingerprint(self):
         return rsa_keyexchange.key_fingerprint(self.my_pub)
@@ -55,7 +58,10 @@ class SenderSession:
     def send(self, payload: bytes, kind: str = secure_message.KIND_TEXT) -> int:
         """Encrypt + sign + send one message. Returns the frame size in bytes."""
         self.seq += 1
-        des_key = des_cipher.generate_des_key()  # fresh session key per message
+        if self.weak_key_bits:
+            des_key = des_cipher.generate_weak_des_key(self.weak_key_bits)  # DEMO
+        else:
+            des_key = des_cipher.generate_des_key()  # fresh secure session key
         frame = secure_message.build_message(
             payload, kind, des_key, self.receiver_pub, self.my_priv, self.seq)
         protocol.send_frame(self.sock, frame)

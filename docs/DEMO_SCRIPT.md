@@ -80,45 +80,57 @@ and this demo should only run on your own network. Total time is about 15 minute
    (this reconnects through the proxy).
 5. Fingerprints still match (step 2.3) — a passive relay cannot change keys.
 
-## 4. Passive attack (eavesdropping) — rubric "Passive Hacking"
+## 4. Passive attack (listen) — rubric "Passive Hacking"
 
-1. **A:** send text, then a 60 s voice clip.
+On **C**, the attack picker has only two choices: **Passive (listen)** and
+**Active (take over)**. Leave it on **Passive (listen)** and press **Start attack**.
+
+1. **A:** send text, then record a voice note and send it.
 2. **B:** both are ACCEPTED and the voice plays normally.
-3. **C:** the log shows each frame's size and the first bytes of ciphertext,
-   e.g. `Ciphertext: 83 63 36 5b 08 5a ...`. There is no readable text and no audio.
-4. **Say:** "The attacker sees every packet, but DES-CBC keeps the content
-   secret. Here is what the voice sounds like to him" → show
-   `assets/waveform_vs_ciphertext.png` (white noise) and
-   `assets/ecb_vs_cbc.png` (why we chose CBC over ECB).
+3. **C:** the log shows each frame and the first bytes of ciphertext, e.g.
+   `Ciphertext: 83 63 36 5b 08 5a ...` — no readable text, no audio.
+4. **C:** click **Play intercepted as noise** — the voice is pure white noise.
+   This is the live version of `assets/waveform_vs_ciphertext.png`.
+5. **C (optional, integrity):** click **Corrupt next message**, then send one
+   more text from A → **B shows red REJECTED — Signature invalid**. (Crypto
+   detects tampering.)
+6. **Say:** "The attacker sees every packet, but DES-CBC keeps the content
+   secret, and any change is detected by the signature."
 
-## 5. Active attacks — rubric "Active Hacking"
+## 5. Brute-force the DES key (optional, strong) — rubric "Cryptanalysis"
 
-Switch the **Mode** on C while the proxy runs. The change applies to the next
-message, so there is no need to reconnect for these three.
+Real 56-bit DES would take years (`assets/des_brute_force.png`), so we show a
+scaled-down live version:
 
-| Mode on C | Do on A | Expected on B | Why |
-|-----------|---------|---------------|-----|
-| **modify** | send a text | **red REJECTED — Signature invalid** | one ciphertext byte flipped → SHA-256 hash changes → RSA signature fails |
-| **replay** | send a text | **green ACCEPTED**, then **red REJECTED — Replay detected** | sequence number inside the signed header was already used |
-| **drop** | send a text | nothing arrives; C's log says DROPPED | availability attack: crypto can *detect* tampering, but cannot force delivery (mention in the discussion) |
-| **passive** | send a text | ACCEPTED again | back to normal |
+1. **A:** tick **Demo: weak DES key** (top of the Sender), then **Connect** again.
+2. **A:** send a text (or voice).
+3. **C (Passive):** click **Brute-force DES key**. In a few seconds the log
+   shows **CRACKED ... Message: '...'** — the attacker recovered the key and read
+   the message by trying every key.
+4. **Say:** "A small key space is breakable by brute force. DES's 56-bit key is
+   the real weakness; AES-128 would be out of reach."
+5. Untick **Demo: weak DES key** and reconnect for the rest of the demo.
 
-## 6. Key substitution — the strongest moment
+## 6. Active attack (take over) — rubric "Active Hacking"
 
-1. **C:** set Mode = **keysub** (must be selected *before* A connects).
-2. **A:** click **Connect** again (to `ATTACKER_IP:9999`).
-3. **A:** send the text "meet at 5pm".
-4. **Show the attack succeeding:**
-   - C's log (red): `KEYSUB: stolen DES key 1a88... -> plaintext: 'meet at 5pm'`
-   - B: **ACCEPTED** — the receiver is fooled, because the attacker re-signed
-     the message with his own key.
-5. **Show the detection:** compare the fingerprints aloud. They do **not** match:
-   - "Receiver key I received" on A ≠ "My public key" on B
-   - "My own key" on A ≠ "Sender key I received" on B
-6. **Say:** "RSA is only as safe as the public key you use. The
-   fingerprint comparison authenticates the keys out-of-band; in production a
-   certificate (PKI) does this automatically."
-7. Set C back to **passive**, reconnect A, and confirm the fingerprints match again.
+1. **C:** press **Stop**, switch the picker to **Active (take over)**, press
+   **Start attack**.
+2. **A:** click **Connect** again (a fresh handshake is needed).
+3. **A:** send the text "meet at 5pm", then record and send a voice note.
+4. **Show the attacker reading everything:**
+   - C's log (red): `KEYSUB: stolen DES key ... -> plaintext: 'meet at 5pm'`.
+   - C: click **Play real voice** — the attacker hears A's actual voice note.
+5. **Show the attacker rewriting the conversation:**
+   - C: type a message in the inject box and click **Send instead** →
+     **B shows it as ACCEPTED**, as if A sent it.
+   - C: click **Record voice to inject**, speak, **Stop & inject** →
+     **B accepts the attacker's voice** as genuine.
+6. **Show the detection:** compare the fingerprints aloud — they do **not**
+   match (A's "Receiver key" ≠ B's "My public key", and A's "My own key" ≠ B's
+   "Sender key"). This mismatch is the only thing that reveals the attack.
+7. **Say:** "Once the public keys aren't authenticated, the attacker doesn't
+   just listen — he controls the whole conversation. Comparing fingerprints (or
+   certificates/PKI in production) is what stops this."
 
 ## 7. Record the results (fill in on the day)
 
@@ -127,11 +139,11 @@ message, so there is no need to reconnect for these three.
 | 1 | Direct text | ACCEPTED | | |
 | 2 | Direct 60 s voice | ACCEPTED + plays | | |
 | 3 | Passive — text + voice | ACCEPTED, C sees ciphertext only | | |
-| 4 | Modify | REJECTED — Signature invalid | | |
-| 5 | Replay | ACCEPTED then REJECTED — Replay | | |
-| 6 | Drop | nothing delivered | | |
-| 7 | Key substitution | plaintext stolen, fingerprints mismatch | | |
-| 8 | Back to passive | fingerprints match | | |
+| 4 | Corrupt next message | REJECTED — Signature invalid | | |
+| 5 | Brute-force (weak-key demo) | key cracked, message read | | |
+| 6 | Active: read real text + voice | attacker shows plaintext, plays real voice | | |
+| 7 | Active: inject text + voice | B accepts the attacker's message | | |
+| 8 | Fingerprints during active | mismatch on both screens | | |
 
 ## 8. Troubleshooting
 

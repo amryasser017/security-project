@@ -28,7 +28,7 @@ controlled lab setup.
 
 ## Working rules
 - Run `python -m unittest discover tests -v` after every change. Keep all tests
-  green (currently 15 unit + 10 integration = 25).
+  green (currently 17 unit + 13 integration = 30).
 - Long-running work (audio, scanning, sockets) runs in background threads; never
   block the GUI thread.
 - Make small, explained changes. Summarize what changed and why each turn.

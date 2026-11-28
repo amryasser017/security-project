@@ -67,3 +67,77 @@ def encrypt_ecb(plaintext: bytes, key: bytes) -> bytes:
 def decrypt_ecb(ciphertext: bytes, key: bytes) -> bytes:
     cipher = DES.new(key, DES.MODE_ECB)
     return _unpad(cipher.decrypt(ciphertext))
+
+
+# ---------------------------------------------------------------------------
+# WEAK-KEY DEMO (for the live brute-force demonstration ONLY)
+#
+# A real DES key is 56 effective bits (2^55 average tries), which takes years
+# on a laptop - see assets/des_brute_force.png. To SHOW a brute-force attack
+# live in class, the Sender can switch on "weak-key demo mode", which draws the
+# DES key from a tiny keyspace (default 2^16) by fixing all but the last couple
+# of bytes. The attacker can then try every key in a few seconds and recover the
+# message. This proves the *principle* that a small key space is breakable; the
+# full 56-bit cost is the honest number quoted in the paper.
+# ---------------------------------------------------------------------------
+import random as _random
+
+# Fixed high bytes shared by Sender and Attacker in the demo. Only the low
+# `bits` bits of the key vary, so the search space is exactly 2**bits.
+WEAK_PREFIX = b"\x8f\x3a\xc1\x55\x90\x00\x00\x00"
+DEFAULT_WEAK_BITS = 16
+
+
+def weak_key_from_int(n: int, bits: int = DEFAULT_WEAK_BITS) -> bytes:
+    """Build the demo DES key whose varying part is the integer n."""
+    nbytes = (bits + 7) // 8
+    low = (n & ((1 << bits) - 1)).to_bytes(nbytes, "big")
+    key = bytearray(WEAK_PREFIX[:8])
+    key[8 - nbytes:] = low
+    return bytes(key)
+
+
+def generate_weak_des_key(bits: int = DEFAULT_WEAK_BITS) -> bytes:
+    """A random key from the small demo keyspace (NOT secure - demo only)."""
+    return weak_key_from_int(_random.randrange(1 << bits), bits)
+
+
+def looks_like_message(plaintext: bytes) -> bool:
+    """Heuristic the brute-forcer uses to recognise a correctly decrypted
+    message: a WAV clip starts with 'RIFF', and text decodes as UTF-8 with
+    only printable / whitespace characters."""
+    if plaintext[:4] == b"RIFF":
+        return True
+    try:
+        s = plaintext.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return all(ch.isprintable() or ch in "\r\n\t " for ch in s)
+
+
+def brute_force_cbc(blob: bytes, bits: int = DEFAULT_WEAK_BITS,
+                    validator=None, progress=None, should_stop=None):
+    """Try every key in the 2**bits demo keyspace against a DES-CBC blob.
+
+    Returns (key, plaintext, tries) on the first key that both decrypts with
+    valid padding AND passes `validator` (default: looks_like_message), or
+    None if nothing matched. `progress(done, total)` and `should_stop()` let a
+    GUI show a bar and cancel.
+    """
+    validator = validator or looks_like_message
+    total = 1 << bits
+    for n in range(total):
+        if should_stop is not None and should_stop():
+            return None
+        if progress is not None and (n & 0x3FF) == 0:
+            progress(n, total)
+        key = weak_key_from_int(n, bits)
+        try:
+            pt = decrypt_cbc(blob, key)
+        except ValueError:
+            continue  # wrong key -> bad padding, skip
+        if validator(pt):
+            if progress is not None:
+                progress(total, total)
+            return key, pt, n + 1
+    return None

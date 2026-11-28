@@ -186,6 +186,50 @@ class TestIntegration(unittest.TestCase):
         self.assertEqual(len(accepted), 1)
         self.assertEqual(accepted[0][0], wav)
         self.assertAlmostEqual(audio_util.wav_duration_seconds(accepted[0][0]), 60.0, places=1)
+    def test_active_attacker_injects_own_message(self):
+        """ACTIVE attack: in keysub mode the attacker forges its OWN message to
+        the receiver, which accepts it as genuine (because the keys were
+        substituted). This is the strongest 'why key authentication matters'."""
+        srv, accepted, rejected = make_receiver(12371)
+        p = MitmProxy("127.0.0.1", 12371, listen_port=9971, mode=KEYSUB)
+        p.start(background=True); time.sleep(0.2)
+        s = SenderSession(); s.connect("127.0.0.1", 9971); time.sleep(0.3)
+        s.send(b"pay the invoice", secure_message.KIND_TEXT); time.sleep(0.3)
+        ok = p.inject_message(b"PAY THE ATTACKER INSTEAD", secure_message.KIND_TEXT)
+        for _ in range(30):                      # wait until both arrive
+            if len(accepted) >= 2:
+                break
+            time.sleep(0.1)
+        s.close(); p.stop(); srv.stop()
+        self.assertTrue(ok)
+        payloads = [pl for pl, _ in accepted]
+        self.assertIn(b"pay the invoice", payloads)            # the real one
+        self.assertIn(b"PAY THE ATTACKER INSTEAD", payloads)   # the forged one
+
+    def test_inject_without_keysub_is_refused(self):
+        """inject_message only works once a keysub session is live; otherwise it
+        safely refuses instead of sending anything."""
+        p = MitmProxy("127.0.0.1", 12372, listen_port=9972, mode=PASSIVE)
+        self.assertFalse(p.inject_message(b"hi", secure_message.KIND_TEXT))
+
+    def test_corrupt_once_is_rejected(self):
+        """Passive panel 'Corrupt next message' flips one byte of the next
+        frame only, so the receiver rejects it for a bad signature."""
+        srv, accepted, rejected = make_receiver(12373)
+        p = MitmProxy("127.0.0.1", 12373, listen_port=9973, mode=PASSIVE)
+        p.start(background=True); time.sleep(0.2)
+        s = SenderSession(); s.connect("127.0.0.1", 9973); time.sleep(0.2)
+        p.corrupt_once = True
+        s.send(b"first - corrupted", secure_message.KIND_TEXT); time.sleep(0.3)
+        s.send(b"second - clean", secure_message.KIND_TEXT)
+        for _ in range(30):                      # wait for both to be processed
+            if len(accepted) + len(rejected) >= 2:
+                break
+            time.sleep(0.1)
+        s.close(); p.stop(); srv.stop()
+        self.assertEqual(len(rejected), 1)
+        self.assertIn("Signature invalid", rejected[0][0])
+        self.assertEqual([pl for pl, _ in accepted], [b"second - clean"])
 
 
 if __name__ == "__main__":

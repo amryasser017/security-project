@@ -46,7 +46,7 @@ python -m network.mitm_proxy 10.10.165.238 passive   # on the attacker laptop
 ## Tests
 
 ```bash
-python -m unittest discover tests -v       # 15 unit + 10 integration
+python -m unittest discover tests -v       # 17 unit + 13 integration
 ```
 
 ## Charts for the paper and slides
@@ -65,7 +65,7 @@ project/
   audio_util.py  record / play / load / save WAV (+ availability check)
   tools/         make_figures.py (charts for the paper/slides)
   assets/        generated figures
-  tests/         test_crypto (15 cases) · test_integration (10 cases)
+  tests/         test_crypto (17 cases) · test_integration (13 cases)
 ```
 
 See `docs/` for the full spec, the test plan, the demo script, and the paper

@@ -79,6 +79,13 @@ class MitmProxy:
         # The attacker's own key pairs, used only in KEYSUB mode.
         self._fake_recv_priv = self._fake_recv_pub = None
         self._fake_send_priv = self._fake_send_pub = None
+        # Live KEYSUB session state, so the attacker can INJECT their own
+        # forged message straight to the receiver (independent of the sender).
+        self._ks_upstream = None     # socket to the real receiver
+        self._ks_recv_pub = None     # real receiver's public key
+        self._ks_seq = 0             # highest sequence number seen so far
+        self._ks_lock = threading.Lock()
+        self.corrupt_once = False    # PASSIVE: corrupt only the next message
 
     # ---------------------------------------------------------------- I/O
     def _recv_exactly(self, sock, n):
@@ -182,6 +189,12 @@ class MitmProxy:
                                 "handshake: sender public key "
                                 f"{rsa_keyexchange.key_fingerprint(real_send_pub)}")
 
+            if keysub:
+                # Remember this live session so inject_message() can forge
+                # messages to the receiver on its own.
+                self._ks_upstream = upstream
+                self._ks_recv_pub = real_recv_pub
+
             # Anything else the receiver sends back: pass through.
             threading.Thread(target=self._pass_through,
                              args=(upstream, client, "recv->send"),
@@ -217,11 +230,25 @@ class MitmProxy:
                     upstream.sendall(frame)
                     upstream.sendall(frame)  # send twice
                     self.on_observe("attack", frame, "REPLAYED: forwarded twice")
+                elif self.corrupt_once:
+                    # One-shot "tampering test" button from the Passive panel:
+                    # corrupt just this message so the receiver rejects it.
+                    self.corrupt_once = False
+                    tampered = bytearray(frame)
+                    tampered[body_start + 8 + 3] ^= 0xFF
+                    upstream.sendall(bytes(tampered))
+                    self.on_observe("attack", frame,
+                                    "CORRUPTED one message -> receiver will "
+                                    "reject it (Signature invalid)")
                 else:  # PASSIVE (or KEYSUB selected after the handshake)
                     upstream.sendall(frame)
         except (ConnectionError, OSError, ValueError, IndexError, struct.error):
             pass
         finally:
+            with self._ks_lock:
+                if self._ks_upstream is upstream:
+                    self._ks_upstream = None
+                    self._ks_recv_pub = None
             client.close()
             upstream.close()
 
@@ -241,9 +268,43 @@ class MitmProxy:
             note = (f"KEYSUB: stolen DES key {des_key.hex()} -> decrypted "
                     f"{header.get('kind')} message, {len(payload)} bytes")
         self.on_observe("stolen", payload, note)
+        with self._ks_lock:                       # track seq for injection
+            self._ks_seq = max(self._ks_seq, header.get("seq", 0))
         return secure_message.build_message(
             payload, header.get("kind", secure_message.KIND_TEXT), des_key,
             real_recv_pub, self._fake_send_priv, header.get("seq", 0))
+
+    def inject_message(self, payload: bytes, kind: str = "text") -> bool:
+        """ACTIVE attack: forge a brand-new message FROM the attacker and send
+        it to the receiver as if it came from the real sender. Only works in
+        KEYSUB mode once a sender has connected (then the attacker holds the
+        keys the receiver trusts). Returns True if it was sent."""
+        with self._ks_lock:
+            upstream, recv_pub = self._ks_upstream, self._ks_recv_pub
+            if upstream is None or recv_pub is None:
+                self.on_observe("error", b"",
+                                "Cannot inject yet: start the Active (keysub) "
+                                "attack and have the Sender connect first.")
+                return False
+            self._ks_seq += 1
+            seq = self._ks_seq
+        des_key = des_cipher.generate_des_key()
+        frame = secure_message.build_message(payload, kind, des_key, recv_pub,
+                                             self._fake_send_priv, seq)
+        try:
+            upstream.sendall(frame)
+        except OSError as e:
+            self.on_observe("error", b"", f"Inject failed: {e}")
+            return False
+        if kind == secure_message.KIND_TEXT:
+            self.on_observe("attack", frame,
+                            f"INJECTED my own text (seq={seq}): "
+                            f"{payload.decode('utf-8', 'replace')!r}")
+        else:
+            self.on_observe("attack", frame,
+                            f"INJECTED my own voice (seq={seq}), "
+                            f"{len(payload):,} bytes")
+        return True
 
     def _pass_through(self, src, dst, label):
         try:
