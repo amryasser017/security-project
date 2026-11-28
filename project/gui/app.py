@@ -455,12 +455,19 @@ class AttackerScreen(ctk.CTkFrame):
             self.noise_btn.grid(row=0, column=0, padx=4)
         ctk.CTkButton(pr, text="Corrupt next message", width=170,
                       command=self._corrupt).grid(row=0, column=1, padx=4)
-        pr2 = ctk.CTkFrame(self.passive_box, fg_color="transparent"); pr2.pack(pady=(2, 6))
+        pr2 = ctk.CTkFrame(self.passive_box, fg_color="transparent"); pr2.pack(pady=2)
         self.brute_btn = ctk.CTkButton(pr2, text="Brute-force DES key", width=170,
                                        command=self._brute)
         self.brute_btn.grid(row=0, column=0, padx=4)
         self.brute_progress = ctk.CTkProgressBar(pr2, width=150); self.brute_progress.set(0)
         self.brute_progress.grid(row=0, column=1, padx=4)
+        # Appears enabled only after the brute-force recovers a voice clip.
+        self._cracked_voice = None
+        if AUDIO_OK:
+            self.cracked_btn = ctk.CTkButton(self.passive_box, text="▶ Play decrypted voice",
+                                             state="disabled", command=self._toggle_cracked)
+            self.cracked_btn.pack(pady=(2, 6))
+            self._cracked_playing = False
 
         # --- Active tools (shown for the Active attack) ---
         self.active_box = ctk.CTkFrame(self)
@@ -610,6 +617,35 @@ class AttackerScreen(ctk.CTkFrame):
         if AUDIO_OK:
             self.noise_btn.configure(text="▶ Play intercepted as noise")
 
+    def _toggle_cracked(self):
+        """Play the REAL voice recovered by brute force (clear audio, not noise).
+        Enabled only after the key is cracked on a voice message."""
+        if self._cracked_playing:
+            self._cracked_playing = False
+            audio_util.stop_playback()
+            self.cracked_btn.configure(text="▶ Play decrypted voice"); return
+        if not self._cracked_voice:
+            self.log.write("Crack a voice message first (Brute-force DES key).", "warn"); return
+        voice = self._cracked_voice
+        try:
+            dur = audio_util.wav_duration_seconds(voice)
+        except Exception:
+            dur = 0
+        self._cracked_playing = True
+        self.cracked_btn.configure(text="⏹ Stop")
+        def job():
+            try:
+                audio_util.play_wav_async(voice)
+            except Exception as e:
+                self.log.write(f"Playback failed: {e}", "bad")
+            self.after(int(dur * 1000) + 300, self._reset_cracked)
+        threading.Thread(target=job, daemon=True).start()
+
+    def _reset_cracked(self):
+        self._cracked_playing = False
+        if AUDIO_OK:
+            self.cracked_btn.configure(text="▶ Play decrypted voice")
+
     def _brute(self):
         if not self._last_body:
             self.log.write("Intercept a message first (send one from the Sender).", "warn"); return
@@ -642,10 +678,13 @@ class AttackerScreen(ctk.CTkFrame):
                     key, pt, tries = res
                     if pt[:4] == b"RIFF":
                         self._stolen_voice = pt
+                        self._cracked_voice = pt
+                        if AUDIO_OK:
+                            self.after(0, lambda: self.cracked_btn.configure(state="normal"))
                         self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! "
                                        f"Recovered the VOICE clip ({len(pt):,} "
-                                       "bytes) - the key is broken. (Tip: send a "
-                                       "TEXT message for the clearest demo.)", "bad")
+                                       "bytes). Press 'Play decrypted voice' to "
+                                       "hear the real message.", "bad")
                     else:
                         txt = pt.decode("utf-8", "replace")
                         self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! "
