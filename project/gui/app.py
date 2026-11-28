@@ -622,30 +622,39 @@ class AttackerScreen(ctk.CTkFrame):
             self.after(0, lambda: self.brute_progress.set(done / total))
         def job():
             import time as _t
-            bits = des_cipher.DEFAULT_WEAK_BITS
-            self.log.write(f"Brute-forcing DES over 2^{bits} keys ...", "info")
-            t0 = _t.time()
-            res = des_cipher.brute_force_cbc(body, bits, progress=progress,
-                                             should_stop=lambda: self._brute_stop)
-            dt = _t.time() - t0
-            if res is None:
-                if self._brute_stop:
-                    self.log.write("Brute-force cancelled.", "warn")
+            try:
+                bits = des_cipher.DEFAULT_WEAK_BITS
+                self.log.write(f"Brute-forcing DES over 2^{bits} keys "
+                               f"({1 << bits:,}) ...", "info")
+                t0 = _t.time()
+                res = des_cipher.brute_force_cbc(body, bits, progress=progress,
+                                                 should_stop=lambda: self._brute_stop)
+                dt = _t.time() - t0
+                if res is None:
+                    if self._brute_stop:
+                        self.log.write("Brute-force cancelled.", "warn")
+                    else:
+                        self.log.write(f"Key NOT found after {1 << bits:,} keys "
+                                       f"({dt:.1f}s). Turn ON 'Demo: weak DES key' "
+                                       "on the Sender and reconnect - a real "
+                                       "56-bit key would take years.", "warn")
                 else:
-                    self.log.write("Key NOT found. Is the Sender in 'weak DES key' "
-                                   "demo mode? Real 56-bit DES would take years.", "warn")
-            else:
-                key, pt, tries = res
-                if pt[:4] == b"RIFF":
-                    self._stolen_voice = pt
-                    self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! Recovered a "
-                                   f"voice message ({len(pt):,} bytes).", "bad")
-                else:
-                    txt = pt.decode("utf-8", "replace")
-                    self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! "
-                                   f"Key={key.hex()}  Message: {txt!r}", "bad")
-            self.after(0, lambda: self.brute_btn.configure(text="Brute-force DES key"))
-            self.after(0, lambda: self.brute_progress.set(0))
+                    key, pt, tries = res
+                    if pt[:4] == b"RIFF":
+                        self._stolen_voice = pt
+                        self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! "
+                                       f"Recovered the VOICE clip ({len(pt):,} "
+                                       "bytes) - the key is broken. (Tip: send a "
+                                       "TEXT message for the clearest demo.)", "bad")
+                    else:
+                        txt = pt.decode("utf-8", "replace")
+                        self.log.write(f"CRACKED in {tries:,} tries ({dt:.1f}s)! "
+                                       f"Key={key.hex()}  Message: {txt!r}", "bad")
+            except Exception as e:
+                self.log.write(f"Brute-force error: {e}", "bad")
+            finally:
+                self.after(0, lambda: self.brute_btn.configure(text="Brute-force DES key"))
+                self.after(0, lambda: self.brute_progress.set(0))
         threading.Thread(target=job, daemon=True).start()
 
     # ---- active tools -------------------------------------------------------

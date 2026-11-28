@@ -115,16 +115,47 @@ def looks_like_message(plaintext: bytes) -> bool:
     return all(ch.isprintable() or ch in "\r\n\t " for ch in s)
 
 
+def _padding_ok_fast(blob: bytes, key: bytes) -> bool:
+    """Cheap pre-filter: decrypt ONLY the final block and check PKCS#7 padding.
+    This is O(1) per key no matter how big the message is, so brute force stays
+    fast even on a ~2 MB voice clip. The real (true) key always passes this, so
+    it never rejects the answer - it just skips most wrong keys without having
+    to decrypt the whole payload."""
+    if len(blob) < 16:   # need at least IV + one block
+        return False
+    c_prev = blob[-16:-8]      # the block before the last ciphertext block
+    c_last = blob[-8:]
+    dec = DES.new(key, DES.MODE_ECB).decrypt(c_last)
+    last_pt = bytes(a ^ b for a, b in zip(dec, c_prev))  # CBC: XOR previous ct
+    pad = last_pt[-1]
+    return 1 <= pad <= BLOCK_SIZE and last_pt[-pad:] == bytes([pad]) * pad
+
+
+def _first_block_plausible(blob: bytes, key: bytes) -> bool:
+    """Cheap secondary filter: decrypt only the FIRST block and check it looks
+    like the start of a real message (a WAV begins with 'RIFF', text is
+    printable). Only used when the message is longer than one block, so it never
+    rejects a short message whose single block holds padding."""
+    iv = blob[:BLOCK_SIZE]
+    first = DES.new(key, DES.MODE_CBC, iv).decrypt(blob[BLOCK_SIZE:2 * BLOCK_SIZE])
+    if first[:4] == b"RIFF":
+        return True
+    return all(32 <= b < 127 or b in (9, 10, 13) for b in first)
+
+
 def brute_force_cbc(blob: bytes, bits: int = DEFAULT_WEAK_BITS,
                     validator=None, progress=None, should_stop=None):
     """Try every key in the 2**bits demo keyspace against a DES-CBC blob.
 
-    Returns (key, plaintext, tries) on the first key that both decrypts with
-    valid padding AND passes `validator` (default: looks_like_message), or
-    None if nothing matched. `progress(done, total)` and `should_stop()` let a
-    GUI show a bar and cancel.
+    For speed, each key is first tested on just the last block (padding check)
+    and, for multi-block messages, the first block (looks-like-a-message check);
+    only keys that pass both are fully decrypted and run through `validator`
+    (default: looks_like_message). This keeps brute force fast even on a ~2 MB
+    voice clip. Returns (key, plaintext, tries) for the first match, or None.
+    `progress(done, total)` and `should_stop()` let a GUI show a bar and cancel.
     """
     validator = validator or looks_like_message
+    multiblock = (len(blob) - BLOCK_SIZE) > BLOCK_SIZE   # more than one block
     total = 1 << bits
     for n in range(total):
         if should_stop is not None and should_stop():
@@ -132,10 +163,14 @@ def brute_force_cbc(blob: bytes, bits: int = DEFAULT_WEAK_BITS,
         if progress is not None and (n & 0x3FF) == 0:
             progress(n, total)
         key = weak_key_from_int(n, bits)
+        if not _padding_ok_fast(blob, key):
+            continue                      # fast reject on the last block
+        if multiblock and not _first_block_plausible(blob, key):
+            continue                      # fast reject on the first block
         try:
-            pt = decrypt_cbc(blob, key)
+            pt = decrypt_cbc(blob, key)   # both filters passed -> decrypt all
         except ValueError:
-            continue  # wrong key -> bad padding, skip
+            continue
         if validator(pt):
             if progress is not None:
                 progress(total, total)
