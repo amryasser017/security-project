@@ -107,10 +107,11 @@ class RolePicker(ctk.CTkFrame):
             ("Sender", "Encrypt and send a message"),
             ("Receiver", "Receive, verify, and play"),
             ("Attacker", "MITM lab proxy (your own network)"),
+            ("Live Call", "Real-time encrypted voice call"),
         ]:
-            ctk.CTkButton(self, text=f"{role}\n{desc}", height=70, width=320,
+            ctk.CTkButton(self, text=f"{role}\n{desc}", height=62, width=320,
                           font=("Arial", 16, "bold"),
-                          command=lambda r=role: on_pick(r)).pack(pady=8)
+                          command=lambda r=role: on_pick(r)).pack(pady=6)
         if not AUDIO_OK:
             ctk.CTkLabel(self, text=f"Text-only mode: {AUDIO_REASON}",
                          font=("Arial", 11), text_color=AMBER,
@@ -861,6 +862,144 @@ class AttackerScreen(ctk.CTkFrame):
 
 
 # ----------------------------------------------------------------------------
+class CallScreen(ctk.CTkFrame):
+    """Real-time encrypted voice call (full-duplex). Pick Caller, Callee, or
+    Attacker. Caller<->Callee hold a live DES-encrypted call; the Attacker
+    relays it, can listen, and can take over and speak."""
+
+    def __init__(self, master):
+        super().__init__(master)
+        from network import voice_call
+        self.vc = voice_call
+        self.endpoint = None       # CallEndpoint (caller/callee)
+        self.proxy = None          # CallProxy (attacker)
+        ctk.CTkLabel(self, text="Live Encrypted Call", font=("Arial", 22, "bold")).pack(pady=(6, 2))
+        if not AUDIO_OK:
+            ctk.CTkLabel(self, text=f"A call needs a microphone - audio is off here:\n{AUDIO_REASON}",
+                         font=("Arial", 12), text_color=AMBER, wraplength=480).pack(pady=20)
+
+        seg = ctk.CTkSegmentedButton(self, values=["Caller", "Callee", "Attacker"],
+                                     command=self._pick_role)
+        seg.set("Caller"); seg.pack(padx=12, pady=6, fill="x")
+        self._role = "Caller"
+
+        row = ctk.CTkFrame(self, fg_color="transparent"); row.pack(pady=4)
+        ctk.CTkLabel(row, text="IP:").grid(row=0, column=0, padx=4)
+        self.ip = ctk.CTkEntry(row, width=150); self.ip.insert(0, "127.0.0.1")
+        self.ip.grid(row=0, column=1, padx=4)
+        ctk.CTkLabel(row, text="Port:").grid(row=0, column=2, padx=4)
+        self.port = ctk.CTkEntry(row, width=70); self.port.insert(0, str(PORT))
+        self.port.grid(row=0, column=3, padx=4)
+        self.ip_hint = ctk.CTkLabel(self, text="Caller: enter the Callee's IP (or the Attacker's IP).",
+                                    font=("Arial", 11), text_color=CYAN)
+        self.ip_hint.pack()
+
+        self.fp_mine = FingerprintPanel(self, "My key"); self.fp_mine.pack(fill="x", padx=10, pady=(6, 2))
+        self.fp_peer = FingerprintPanel(self, "Peer key I got  (compare to detect a MITM)")
+        self.fp_peer.pack(fill="x", padx=10, pady=2)
+
+        self.go_btn = ctk.CTkButton(self, text="Start call", fg_color="#1e8449",
+                                    command=self._go)
+        self.go_btn.pack(pady=6)
+
+        # attacker-only controls
+        self.atk_row = ctk.CTkFrame(self, fg_color="transparent")
+        self.listen_btn = ctk.CTkButton(self.atk_row, text="🔊 Listen: OFF", width=150,
+                                        command=self._toggle_listen)
+        self.listen_btn.grid(row=0, column=0, padx=4)
+        self.takeover_btn = ctk.CTkButton(self.atk_row, text="🎤 Take over: OFF", width=170,
+                                          fg_color="#922b21", command=self._toggle_takeover)
+        self.takeover_btn.grid(row=0, column=1, padx=4)
+        # caller/callee-only control
+        self.mute_btn = ctk.CTkButton(self, text="Mute my mic", command=self._toggle_mute)
+
+        self.banner = StatusBanner(self, "Not in a call"); self.banner.pack(fill="x", padx=10, pady=8)
+        self.log = LogBox(self, width=500, height=150); self.log.pack(pady=6, fill="both", expand=True)
+        self._pick_role("Caller")
+
+    def _pick_role(self, role):
+        self._role = role
+        hints = {
+            "Caller": "Caller: enter the Callee's IP (or the Attacker's IP), then Start call.",
+            "Callee": "Callee: just set the port and press Wait for call.",
+            "Attacker": "Attacker: enter the real Callee's IP + listen port, then Start relay.",
+        }
+        self.ip_hint.configure(text=hints[role])
+        self.go_btn.configure(text={"Caller": "Start call", "Callee": "Wait for call",
+                                    "Attacker": "Start relay"}[role])
+        self.atk_row.pack_forget(); self.mute_btn.pack_forget()
+        if role == "Attacker":
+            self.atk_row.pack(pady=4)
+        else:
+            self.mute_btn.pack(pady=4)
+
+    def _go(self):
+        if not AUDIO_OK:
+            self.log.write("No microphone available - a call cannot start here.", "bad"); return
+        if self.endpoint or self.proxy:
+            self.log.write("Already running. Restart the app to start over.", "warn"); return
+        host = self.ip.get().strip()
+        try:
+            port = int(self.port.get().strip())
+        except ValueError:
+            self.log.write("Port must be a number.", "warn"); return
+        role = self._role
+        def job():
+            try:
+                if role == "Caller":
+                    self.endpoint = self.vc.CallEndpoint(on_log=lambda m: self.log.write(m, "info"))
+                    self.fp_mine.set(self.endpoint.my_fingerprint(), CYAN)
+                    self.banner.set("Calling ...", "gray25")
+                    fp = self.endpoint.call(host, port)
+                    self.fp_peer.set(fp, CYAN)
+                    self.banner.set("In call", GREEN)
+                elif role == "Callee":
+                    self.endpoint = self.vc.CallEndpoint(on_log=lambda m: self.log.write(m, "info"))
+                    self.fp_mine.set(self.endpoint.my_fingerprint(), CYAN)
+                    self.banner.set("Waiting for a call ...", "gray25")
+                    addr, fp = self.endpoint.answer(port)
+                    self.fp_peer.set(fp, CYAN)
+                    self.banner.set(f"In call with {addr}", GREEN)
+                else:  # Attacker
+                    self.proxy = self.vc.CallProxy(host, callee_port=PORT, listen_port=port,
+                                                   on_log=lambda m: self.log.write(m, "bad"))
+                    self.proxy.start()
+                    self.banner.set("Relaying call (MITM)", AMBER)
+                    self.log.write(f"Relay on :{port} -> callee {host}:{PORT}. Tell the Caller "
+                                   f"to call {scanner.local_ip()}:{port}.", "info")
+                if role in ("Caller", "Callee"):
+                    self.log.write("Compare the two fingerprints with the other phone. "
+                                   "If they differ, someone is in the middle.", "warn")
+            except Exception as e:
+                self.log.write(f"Call failed: {e}", "bad")
+                self.banner.set("Call failed", RED)
+        self.go_btn.configure(state="disabled")
+        threading.Thread(target=job, daemon=True).start()
+
+    def _toggle_mute(self):
+        if not self.endpoint:
+            return
+        m = not self.endpoint.muted
+        self.endpoint.set_muted(m)
+        self.mute_btn.configure(text="Unmute my mic" if m else "Mute my mic")
+
+    def _toggle_listen(self):
+        if not self.proxy:
+            self.log.write("Start the relay first.", "warn"); return
+        self.proxy.listening = not self.proxy.listening
+        self.listen_btn.configure(text=f"🔊 Listen: {'ON' if self.proxy.listening else 'OFF'}")
+
+    def _toggle_takeover(self):
+        if not self.proxy:
+            self.log.write("Start the relay first.", "warn"); return
+        self.proxy.active = not self.proxy.active
+        on = self.proxy.active
+        self.takeover_btn.configure(text=f"🎤 Take over: {'ON' if on else 'OFF'}")
+        self.log.write("TAKING OVER: the caller is cut off, the callee now hears YOU."
+                       if on else "Released: the real caller is heard again.", "bad" if on else "info")
+
+
+# ----------------------------------------------------------------------------
 class App(ctk.CTk):
     def __init__(self):
         super().__init__()
@@ -879,7 +1018,7 @@ class App(ctk.CTk):
     def pick(self, role):
         self.title(f"CS401 Secure Audio Messenger - {role}")
         self._show({"Sender": SenderScreen, "Receiver": ReceiverScreen,
-                    "Attacker": AttackerScreen}[role](self))
+                    "Attacker": AttackerScreen, "Live Call": CallScreen}[role](self))
 
 
 if __name__ == "__main__":
