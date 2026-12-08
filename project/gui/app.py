@@ -714,6 +714,19 @@ class AttackerScreen(ctk.CTkFrame):
             port = int(self.port_entry.get().strip())
         except ValueError:
             self.log.write("Listen port must be a number (12347).", "warn"); return
+        # Guard: the Attacker must be a SEPARATE machine from the Receiver.
+        if self.target in (self._my_ip, "127.0.0.1", "localhost"):
+            self.log.write("The target is THIS machine. The Attacker and the Receiver "
+                           "must be on two different laptops - set the target to the "
+                           "Receiver's IP, not your own.", "bad"); return
+        import socket as _sock
+        probe = _sock.socket(); probe.settimeout(0.3)
+        if probe.connect_ex(("127.0.0.1", port)) == 0:
+            probe.close()
+            self.log.write(f"Port {port} is already in use on THIS laptop (the Receiver "
+                           "is probably running here). The Attacker must be its OWN laptop, "
+                           "or set a different Listen port.", "bad"); return
+        probe.close()
         try:
             # Always "break in" (key substitution) so the attacker is in the
             # middle from the start - then passive and active both work with no
