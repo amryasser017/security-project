@@ -135,9 +135,10 @@ class SenderScreen(ctk.CTkFrame):
         self.port.grid(row=0, column=3, padx=6)
         self.connect_btn = ctk.CTkButton(row, text="Connect", width=90, command=self.connect)
         self.connect_btn.grid(row=0, column=4, padx=6)
-        ctk.CTkLabel(self, text=f"Tip: port {PORT} = direct to Receiver, "
-                     f"port {PROXY_PORT} = through the Attacker's proxy",
-                     font=("Arial", 11)).pack()
+        ctk.CTkLabel(self, text=f"Tip: use port {PORT} always. Target the Receiver's IP "
+                     "for a direct link, or the Attacker's IP to go through the "
+                     "man-in-the-middle (no port change).",
+                     font=("Arial", 11), wraplength=500).pack()
 
         # DEMO toggle: use a tiny DES keyspace so the Attacker can brute-force
         # the key live. Off = normal secure key. Takes effect on next Connect.
@@ -402,7 +403,7 @@ class AttackerScreen(ctk.CTkFrame):
         self._my_ip = scanner.local_ip()
         self._last_body = None        # DES body (IV+ciphertext) of last message
         self._stolen_voice = None     # last real voice decrypted (active)
-        self._attack = mitm_proxy.PASSIVE
+        self._attack = "passive_view"
         self.inject_recorder = None
         self._noise_playing = False
         self._real_playing = False
@@ -410,7 +411,8 @@ class AttackerScreen(ctk.CTkFrame):
 
         ctk.CTkLabel(self, text="Attacker  (MITM lab proxy)",
                      font=("Arial", 20, "bold")).pack(pady=(4, 0))
-        ctk.CTkLabel(self, text=f"Tell the Sender to connect to  {self._my_ip}:{PROXY_PORT}",
+        ctk.CTkLabel(self, text=f"Tell the Sender to connect to  {self._my_ip}:{PORT}  "
+                     "(same port as the Receiver - no port change needed)",
                      font=("Arial", 12), text_color=CYAN).pack()
 
         # --- Step 1: scan + pick the receiver ---
@@ -437,36 +439,56 @@ class AttackerScreen(ctk.CTkFrame):
         self.attack_seg.pack(padx=12, pady=2, fill="x")
 
         actrow = ctk.CTkFrame(self, fg_color="transparent"); actrow.pack(pady=3)
+        ctk.CTkLabel(actrow, text="Listen port:").grid(row=0, column=0, padx=(0, 4))
+        self.port_entry = ctk.CTkEntry(actrow, width=70); self.port_entry.insert(0, str(PORT))
+        self.port_entry.grid(row=0, column=1, padx=(0, 10))
         self.start_btn = ctk.CTkButton(actrow, text="Start attack", width=110,
                                        fg_color="#1e8449", command=self.start)
-        self.start_btn.grid(row=0, column=0, padx=4)
+        self.start_btn.grid(row=0, column=2, padx=4)
         ctk.CTkButton(actrow, text="Stop", width=70, fg_color="#922b21",
-                      command=self.stop).grid(row=0, column=1, padx=4)
+                      command=self.stop).grid(row=0, column=3, padx=4)
 
         # --- Passive tools (shown for the Passive attack) ---
         self.passive_box = ctk.CTkFrame(self)
-        ctk.CTkLabel(self.passive_box, text="You only see ciphertext. Hear it as "
-                     "noise, or try to crack the key.", font=("Arial", 11),
+        ctk.CTkLabel(self.passive_box, text="Listen to what passes, hear it, or crack "
+                     "the DES key / a Wi-Fi password.", font=("Arial", 11),
                      text_color=AMBER, wraplength=480).pack(anchor="w", padx=8, pady=(6, 2))
         pr = ctk.CTkFrame(self.passive_box, fg_color="transparent"); pr.pack(pady=2)
         if AUDIO_OK:
             self.noise_btn = ctk.CTkButton(pr, text="▶ Play intercepted as noise",
                                            width=210, command=self._toggle_noise)
             self.noise_btn.grid(row=0, column=0, padx=4)
-        ctk.CTkButton(pr, text="Corrupt next message", width=170,
-                      command=self._corrupt).grid(row=0, column=1, padx=4)
         pr2 = ctk.CTkFrame(self.passive_box, fg_color="transparent"); pr2.pack(pady=2)
         self.brute_btn = ctk.CTkButton(pr2, text="Brute-force DES key", width=170,
                                        command=self._brute)
         self.brute_btn.grid(row=0, column=0, padx=4)
-        self.brute_progress = ctk.CTkProgressBar(pr2, width=150); self.brute_progress.set(0)
-        self.brute_progress.grid(row=0, column=1, padx=4)
+        self.wifi_btn = ctk.CTkButton(pr2, text="Crack Wi-Fi password (sim)", width=190,
+                                      command=self._wifi_sim)
+        self.wifi_btn.grid(row=0, column=1, padx=4)
+
+        # --- Live "attempts" panel: shows the guessing happening ---
+        self._busy_sim = False
+        panel = ctk.CTkFrame(self.passive_box)
+        panel.pack(fill="x", padx=8, pady=(4, 2))
+        self.attempts_lbl = ctk.CTkLabel(panel, text="Attempts: 0",
+                                         font=("Consolas", 20, "bold"), text_color=CYAN)
+        self.attempts_lbl.pack(anchor="w", padx=10, pady=(6, 0))
+        self.guess_lbl = ctk.CTkLabel(panel, text="press a button above to start",
+                                      font=("Consolas", 13))
+        self.guess_lbl.pack(anchor="w", padx=10, pady=(0, 6))
+        self.brute_progress = ctk.CTkProgressBar(panel, width=440); self.brute_progress.set(0)
+        self.brute_progress.pack(anchor="w", padx=10, pady=(0, 8))
+
         # Appears enabled only after the brute-force recovers a voice clip.
         self._cracked_voice = None
         if AUDIO_OK:
-            self.cracked_btn = ctk.CTkButton(self.passive_box, text="▶ Play decrypted voice",
+            prow = ctk.CTkFrame(self.passive_box, fg_color="transparent"); prow.pack(pady=(2, 6))
+            self.play_real_btn = ctk.CTkButton(prow, text="▶ Play real voice", width=150,
+                                               command=self._toggle_real_voice)
+            self.play_real_btn.grid(row=0, column=0, padx=4)
+            self.cracked_btn = ctk.CTkButton(prow, text="▶ Play decrypted voice", width=190,
                                              state="disabled", command=self._toggle_cracked)
-            self.cracked_btn.pack(pady=(2, 6))
+            self.cracked_btn.grid(row=0, column=1, padx=4)
             self._cracked_playing = False
 
         # --- Active tools (shown for the Active attack) ---
@@ -485,12 +507,9 @@ class AttackerScreen(ctk.CTkFrame):
         ar2 = ctk.CTkFrame(self.active_box, fg_color="transparent"); ar2.pack(pady=(2, 6))
         if AUDIO_OK:
             self.inject_voice_btn = ctk.CTkButton(ar2, text="\U0001F3A4 Record voice to inject",
-                                                  width=210, fg_color="#1e8449",
+                                                  width=230, fg_color="#1e8449",
                                                   command=self._toggle_inject_voice)
             self.inject_voice_btn.grid(row=0, column=0, padx=4)
-            self.play_real_btn = ctk.CTkButton(ar2, text="▶ Play real voice",
-                                               width=150, command=self._toggle_real_voice)
-            self.play_real_btn.grid(row=0, column=1, padx=4)
 
         self.passive_box.pack(fill="x", padx=12, pady=2)   # Passive is the default
 
@@ -499,19 +518,19 @@ class AttackerScreen(ctk.CTkFrame):
 
     # ---- attack type switch -------------------------------------------------
     def _attack_changed(self, label):
-        if self.proxy:
-            self.log.write("Stop the current attack before switching.", "warn")
-            self.attack_seg.set("Passive (listen)" if self._attack == mitm_proxy.PASSIVE
-                                else "Active (take over)")
-            return
+        # Switching is free - no need to stop or reconnect. The attacker is
+        # already "in the middle", so passive (listen) and active (take over)
+        # are just two views of the same live session.
         if label.startswith("Passive"):
-            self._attack = mitm_proxy.PASSIVE
+            self._attack = "passive_view"
             self.active_box.pack_forget()
             self.passive_box.pack(fill="x", padx=12, pady=2)
         else:
-            self._attack = mitm_proxy.KEYSUB
+            self._attack = "active_view"
             self.passive_box.pack_forget()
             self.active_box.pack(fill="x", padx=12, pady=2)
+        if self.proxy:
+            self.log.write(f"Switched to {label} - no reconnect needed.", "info")
 
     # ---- host list ----------------------------------------------------------
     def _add_host_button(self, ip, me=False, localhost=False):
@@ -567,18 +586,24 @@ class AttackerScreen(ctk.CTkFrame):
         if not self.target:
             self.log.write("Pick the Receiver from the list above first.", "warn"); return
         try:
+            port = int(self.port_entry.get().strip())
+        except ValueError:
+            self.log.write("Listen port must be a number (12347).", "warn"); return
+        try:
+            # Always "break in" (key substitution) so the attacker is in the
+            # middle from the start - then passive and active both work with no
+            # reconnect and no port change.
             self.proxy = mitm_proxy.MitmProxy(
-                self.target, receiver_port=PORT, listen_port=PROXY_PORT,
-                mode=self._attack, on_observe=self._observe)
+                self.target, receiver_port=PORT, listen_port=port,
+                mode=mitm_proxy.KEYSUB, on_observe=self._observe)
             self.proxy.start(background=True)
-            name = "Passive (listen)" if self._attack == mitm_proxy.PASSIVE else "Active (take over)"
-            self.log.write(f"{name} attack ON. Point the Sender at "
-                           f"{self._my_ip}:{PROXY_PORT} and (re)connect.", "info")
-            if self._attack == mitm_proxy.KEYSUB:
-                self.log.write("The Sender must Connect AGAIN now (new handshake).", "warn")
+            self.log.write(f"Attack ON. Tell the Sender to connect to "
+                           f"{self._my_ip}:{port} (once). After it connects you can "
+                           "listen and take over freely - no reconnect needed.", "info")
         except OSError as e:
             self.proxy = None
-            self.log.write(f"Cannot start: {e}", "bad")
+            self.log.write(f"Cannot start on port {port}: {e} "
+                           "(on one laptop use a different port, e.g. 9999).", "bad")
 
     def stop(self):
         if self.proxy:
@@ -586,13 +611,6 @@ class AttackerScreen(ctk.CTkFrame):
             self.log.write("Attack stopped.", "info")
 
     # ---- passive tools ------------------------------------------------------
-    def _corrupt(self):
-        if not self.proxy or self._attack != mitm_proxy.PASSIVE:
-            self.log.write("Start the Passive attack first.", "warn"); return
-        self.proxy.corrupt_once = True
-        self.log.write("Next message from the Sender will be corrupted -> "
-                       "Receiver should REJECT it.", "info")
-
     def _toggle_noise(self):
         if self._noise_playing:
             self._noise_playing = False
@@ -651,11 +669,17 @@ class AttackerScreen(ctk.CTkFrame):
             self.log.write("Intercept a message first (send one from the Sender).", "warn"); return
         if self.brute_btn.cget("text") == "Stop":
             self._brute_stop = True; return
+        import time as _ts
         body = self._last_body
         self._brute_stop = False
         self.brute_btn.configure(text="Stop")
         def progress(done, total):
+            # Show the live attempt counter and the key currently being tried.
+            key_hex = des_cipher.weak_key_from_int(done, des_cipher.DEFAULT_WEAK_BITS).hex()
             self.after(0, lambda: self.brute_progress.set(done / total))
+            self.after(0, lambda: self.attempts_lbl.configure(text=f"Attempts: {done:,}"))
+            self.after(0, lambda: self.guess_lbl.configure(text=f"trying key {key_hex}"))
+            _ts.sleep(0.02)   # small pause so the counter is visible on screen
         def job():
             import time as _t
             try:
@@ -676,6 +700,10 @@ class AttackerScreen(ctk.CTkFrame):
                                        "56-bit key would take years.", "warn")
                 else:
                     key, pt, tries = res
+                    self.after(0, lambda: self.attempts_lbl.configure(
+                        text=f"Attempts: {tries:,}", text_color=RED))
+                    self.after(0, lambda: self.guess_lbl.configure(
+                        text=f"KEY FOUND: {key.hex()}"))
                     if pt[:4] == b"RIFF":
                         self._stolen_voice = pt
                         self._cracked_voice = pt
@@ -693,13 +721,94 @@ class AttackerScreen(ctk.CTkFrame):
                 self.log.write(f"Brute-force error: {e}", "bad")
             finally:
                 self.after(0, lambda: self.brute_btn.configure(text="Brute-force DES key"))
-                self.after(0, lambda: self.brute_progress.set(0))
+        self.attempts_lbl.configure(text="Attempts: 0", text_color=CYAN)
+        threading.Thread(target=job, daemon=True).start()
+
+    def _current_ssid(self):
+        """Best-effort name of the Wi-Fi network THIS laptop is connected to
+        (read-only; just reads the machine's own connection). None if unknown."""
+        import platform, re, subprocess
+        sysname = platform.system().lower()
+        try:
+            if "windows" in sysname:
+                out = subprocess.run(["netsh", "wlan", "show", "interfaces"],
+                                     capture_output=True, text=True, timeout=4).stdout
+                m = re.search(r"^\s*SSID\s*:\s*(.+)$", out, re.MULTILINE)
+                return m.group(1).strip() if m else None
+            if "darwin" in sysname:
+                air = ("/System/Library/PrivateFrameworks/Apple80211.framework/"
+                       "Versions/Current/Resources/airport")
+                out = subprocess.run([air, "-I"], capture_output=True, text=True, timeout=4).stdout
+                m = re.search(r"\bSSID:\s*(.+)$", out, re.MULTILINE)
+                return m.group(1).strip() if m else None
+            out = subprocess.run(["iwgetid", "-r"], capture_output=True, text=True, timeout=4).stdout.strip()
+            return out or None
+        except Exception:
+            return None
+
+    def _wifi_sim(self):
+        """SIMULATION ONLY: show the attacker scan for Wi-Fi networks and then
+        guess an 8-digit password, with the attempt counter rising live. It
+        invents a secret password and guesses THAT; it does NOT touch any real
+        Wi-Fi or router and captures nothing."""
+        if self.wifi_btn.cget("text") == "Stop":
+            self._wifi_stop = True; return
+        import random as _r, time as _ts
+        self._wifi_stop = False
+        total = 100_000_000                       # 8-digit numeric space (10^8)
+        secret_n = _r.randint(8_000_000, 95_000_000)   # the hidden password
+        ssid = self._current_ssid() or "HomeWiFi_2.4G"
+        others = ["TP-Link_5G", "WE_4F2A", "Orange-Home", "Vodafone-DSL", "ANDROID-AP"]
+        networks = others[:2] + [ssid] + others[2:]
+        self.wifi_btn.configure(text="Stop")
+        self.attempts_lbl.configure(text="Scanning...", text_color=CYAN)
+        self.log.write("SIMULATION ONLY (no real network is touched): scanning for "
+                       "Wi-Fi networks ...", "info")
+
+        def job():
+            # Phase 1 - "scan" the air and list networks (the real one included).
+            for net in networks:
+                if self._wifi_stop:
+                    break
+                mine = net == ssid
+                self.after(0, lambda n=net, m=mine: self.guess_lbl.configure(
+                    text=f"found network: {n}" + ("   <- our network" if m else "")))
+                self.after(0, lambda n=net, m=mine: self.log.write(
+                    f"   found Wi-Fi: {n}" + ("   (the one we are on)" if m else ""), None))
+                _ts.sleep(0.45)
+            self.log.write(f"Target network: {ssid!r}  ->  cracking its password ...", "bad")
+            self.after(0, lambda: self.guess_lbl.configure(text=f"target network: {ssid}"))
+            _ts.sleep(0.5)
+
+            # Phase 2 - brute force the password, counter rising live.
+            frames = 170
+            step = max(1, secret_n // frames)
+            tried = 0
+            while tried < secret_n and not self._wifi_stop:
+                tried = min(tried + step, secret_n)
+                g = f"{tried:08d}"
+                self.after(0, lambda t=tried: self.attempts_lbl.configure(
+                    text=f"Attempts: {t:,}", text_color=CYAN))
+                self.after(0, lambda g=g: self.guess_lbl.configure(
+                    text=f"trying {ssid} password: {g}"))
+                self.after(0, lambda t=tried: self.brute_progress.set(t / total))
+                _ts.sleep(0.03)
+            if self._wifi_stop:
+                self.log.write("Wi-Fi simulation stopped.", "warn")
+            else:
+                pw = f"{secret_n:08d}"
+                self.after(0, lambda: self.attempts_lbl.configure(
+                    text=f"Attempts: {secret_n:,}", text_color=RED))
+                self.after(0, lambda: self.guess_lbl.configure(text=f"PASSWORD FOUND: {pw}"))
+                self.log.write(f"Wi-Fi password CRACKED (simulation): network {ssid!r}, "
+                               f"password {pw}, after {secret_n:,} attempts.", "bad")
+            self.after(0, lambda: self.wifi_btn.configure(text="Crack Wi-Fi password (sim)"))
         threading.Thread(target=job, daemon=True).start()
 
     # ---- active tools -------------------------------------------------------
     def _inject_text(self):
-        if not self.proxy or self._attack != mitm_proxy.KEYSUB:
-            self.log.write("Switch to the Active attack and Start it first.", "warn"); return
+        if not self.proxy:
+            self.log.write("Start the attack first (press Start attack).", "warn"); return
         msg = self.inject_text.get()
         if not msg:
             return
@@ -707,8 +816,8 @@ class AttackerScreen(ctk.CTkFrame):
 
     def _toggle_inject_voice(self):
         if self.inject_recorder is None:
-            if not self.proxy or self._attack != mitm_proxy.KEYSUB:
-                self.log.write("Switch to the Active attack and Start it first.", "warn"); return
+            if not self.proxy:
+                self.log.write("Start the attack first (press Start attack).", "warn"); return
             try:
                 self.inject_recorder = audio_util.Recorder(); self.inject_recorder.start()
             except Exception as e:
