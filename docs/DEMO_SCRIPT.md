@@ -36,11 +36,11 @@ and this demo should only run on your own network. Total time is about 15 minute
 5. Open the firewall for inbound TCP (on **B** for 12347, on **C** for 9999):
    - **Windows** (PowerShell as Administrator):
      ```
-     New-NetFirewallRule -DisplayName "CS401" -Direction Inbound -Protocol TCP -LocalPort 12347,9999 -Action Allow
+     New-NetFirewallRule -DisplayName "CS401" -Direction Inbound -Protocol TCP -LocalPort 12347,9999,12348 -Action Allow
      ```
      Also, when Windows first asks "allow Python on private networks?", click
      **Allow**. Make sure the hotspot is set to **Private** network, not Public.
-   - **Linux (ufw):** `sudo ufw allow 12347/tcp && sudo ufw allow 9999/tcp`
+   - **Linux (ufw):** `sudo ufw allow 12347/tcp && sudo ufw allow 9999/tcp && sudo ufw allow 12348/tcp`
    - **macOS:** click **Allow** when asked to accept incoming connections.
 
 ## 1. Connect and find IPs
