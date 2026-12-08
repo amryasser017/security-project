@@ -20,16 +20,17 @@ Audio is abstracted behind a tiny AudioIO so the networking and crypto can be
 tested without a microphone (the GUI uses the real sounddevice backend).
 """
 
-import queue
 import socket
 import struct
 import threading
+import time
 
 from crypto import des_cipher, rsa_keyexchange
 
 SAMPLE_RATE = 16000
 CHANNELS = 1
 CHUNK = 1600                      # samples per packet -> 0.1 s at 16 kHz
+CALL_PORT = 12348                 # live call uses its own port (not the message port)
 
 
 # ---------------------------------------------------------------------------
@@ -132,9 +133,20 @@ class CallEndpoint:
         return rsa_keyexchange.key_fingerprint(self.peer_pub)
 
     # ---- set up the call ----
-    def call(self, host, port=12347, timeout=10):
-        """Caller side: connect and pick the session key."""
-        self.sock = socket.create_connection((host, port), timeout=timeout)
+    def call(self, host, port=CALL_PORT, timeout=5, retries=12):
+        """Caller side: connect and pick the session key. Retries for a few
+        seconds so it is OK if the other side presses Live Call a moment later."""
+        last = None
+        for _ in range(retries):
+            try:
+                self.sock = socket.create_connection((host, port), timeout=timeout)
+                break
+            except OSError as e:
+                last = e
+                self.on_log("waiting for the other side to answer ...")
+                time.sleep(0.6)
+        else:
+            raise ConnectionError(f"could not reach {host}:{port} ({last})")
         self.sock.settimeout(None)
         peer_pem = _recv_frame(self.sock)                      # callee's key
         self.peer_pub = rsa_keyexchange.import_public_key(peer_pem)
@@ -144,7 +156,7 @@ class CallEndpoint:
         self._start()
         return self.peer_fingerprint()
 
-    def answer(self, port=12347):
+    def answer(self, port=CALL_PORT):
         """Callee side: wait for one call, then run it."""
         self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -214,7 +226,7 @@ class CallProxy:
                      the callee ("stop, then I speak")
     """
 
-    def __init__(self, callee_host, callee_port=12347, listen_port=12347,
+    def __init__(self, callee_host, callee_port=CALL_PORT, listen_port=CALL_PORT,
                  audio=None, on_log=None):
         self.callee_host = callee_host
         self.callee_port = callee_port
