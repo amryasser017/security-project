@@ -147,9 +147,9 @@ class SenderScreen(ctk.CTkFrame):
                         "brute-force it live)", variable=self.weak_var,
                         font=("Arial", 11)).pack(pady=(4, 0))
 
-        self.fp_recv = FingerprintPanel(self, "Receiver key I received  (must match the Receiver's screen)")
+        self.fp_recv = FingerprintPanel(self, "Receiver key")
         self.fp_recv.pack(fill="x", padx=10, pady=(8, 2))
-        self.fp_mine = FingerprintPanel(self, "My own key  (Receiver's screen must show this as 'sender key')")
+        self.fp_mine = FingerprintPanel(self, "My key")
         self.fp_mine.pack(fill="x", padx=10, pady=2)
 
         # --- Text row: type and send (or press Enter) ---
@@ -213,9 +213,7 @@ class SenderScreen(ctk.CTkFrame):
                 self.session = session
                 self.fp_recv.set(fp, CYAN)
                 self.fp_mine.set(session.my_fingerprint(), CYAN)
-                self.log.write("Connected. Read BOTH fingerprints aloud and compare "
-                               "with the Receiver's screen (guards against key "
-                               "substitution).", "ok")
+                self.log.write("Connected. You can send now.", "ok")
             except Exception as e:
                 self.log.write(f"Connect failed: {e}", "bad")
         self._run_bg(job)
@@ -311,8 +309,7 @@ class SenderScreen(ctk.CTkFrame):
                     self.call = c
                     fp = c.call(host, voice_call.CALL_PORT)
                     self.after(0, lambda: self.call_status.configure(text=f"in call with {host}"))
-                    self.log.write(f"Call connected. Peer key {fp}. Compare it with the "
-                                   "other screen (mismatch = someone in the middle).", "ok")
+                    self.log.write(f"Call connected (key {fp}). You can talk now.", "ok")
                 except Exception as e:
                     self.call = None
                     self.log.write(f"Call failed: {e}", "bad")
@@ -340,9 +337,9 @@ class ReceiverScreen(ctk.CTkFrame):
         ctk.CTkLabel(self, text=f"Listening on 0.0.0.0:{PORT}   (this laptop's IP: "
                      f"{scanner.local_ip()})").pack()
 
-        self.fp_mine = FingerprintPanel(self, "My public key  (Sender must see this same value)")
+        self.fp_mine = FingerprintPanel(self, "My key")
         self.fp_mine.pack(fill="x", padx=10, pady=(8, 2))
-        self.fp_sender = FingerprintPanel(self, "Sender key I received  (must match the Sender's 'my own key')")
+        self.fp_sender = FingerprintPanel(self, "Sender key")
         self.fp_sender.pack(fill="x", padx=10, pady=2)
 
         self.banner = StatusBanner(self)
@@ -384,8 +381,7 @@ class ReceiverScreen(ctk.CTkFrame):
                     self.call = c
                     addr, fp = c.answer(voice_call.CALL_PORT)
                     self.after(0, lambda: self.call_status.configure(text=f"in call with {addr}"))
-                    self.log.write(f"Call connected with {addr}. Peer key {fp}. Compare it "
-                                   "with the Caller's screen (mismatch = MITM).", "ok")
+                    self.log.write(f"Call connected with {addr} (key {fp}). You can talk now.", "ok")
                 except Exception as e:
                     self.call = None
                     self.log.write(f"Call failed: {e}", "bad")
@@ -415,9 +411,8 @@ class ReceiverScreen(ctk.CTkFrame):
 
     def _on_hello(self, fp, addr):
         self.fp_sender.set(fp, CYAN)
-        self.banner.set("Connected - compare fingerprints", "gray25")
-        self.log.write(f"Sender connected from {addr[0]}. Compare BOTH fingerprints "
-                       "with the Sender's screen.", "info")
+        self.banner.set("Connected", "gray25")
+        self.log.write(f"Sender connected from {addr[0]}.", "info")
 
     def _on_msg(self, payload, header):
         kind = header.get("kind")
@@ -504,18 +499,20 @@ class AttackerScreen(ctk.CTkFrame):
                      font=("Arial", 12), text_color=CYAN).pack()
 
         # --- Step 1: scan + pick the receiver ---
-        ctk.CTkLabel(self, text="1.  Find the devices, then click the Receiver",
+        ctk.CTkLabel(self, text="1.  Set the Receiver's IP (type it, or Scan to find it)",
                      font=("Arial", 12, "bold")).pack(anchor="w", padx=12, pady=(6, 0))
         top = ctk.CTkFrame(self, fg_color="transparent"); top.pack(fill="x", padx=12)
-        self.scan_btn = ctk.CTkButton(top, text="Scan network", width=110, command=self.scan)
-        self.scan_btn.grid(row=0, column=0, pady=2)
-        self.progress = ctk.CTkProgressBar(top, width=170); self.progress.set(0)
+        ctk.CTkLabel(top, text="Receiver IP:").grid(row=0, column=0, padx=(0, 4), pady=2)
+        self.target_entry = ctk.CTkEntry(top, width=150); self.target_entry.insert(0, "127.0.0.1")
+        self.target_entry.grid(row=0, column=1, padx=4)
+        ctk.CTkButton(top, text="Set target", width=90,
+                      command=lambda: self._pick_host(self.target_entry.get().strip())).grid(row=0, column=2, padx=4)
+        ctk.CTkButton(top, text="Scan (optional)", width=110, command=self.scan).grid(row=0, column=3, padx=4)
+        row2 = ctk.CTkFrame(self, fg_color="transparent"); row2.pack(fill="x", padx=12)
+        self.target_lbl = ctk.CTkLabel(row2, text="Target: none", text_color=AMBER)
+        self.target_lbl.grid(row=0, column=0, padx=6)
+        self.progress = ctk.CTkProgressBar(row2, width=160); self.progress.set(0)
         self.progress.grid(row=0, column=1, padx=8)
-        self.target_lbl = ctk.CTkLabel(top, text="Target: none", text_color=AMBER)
-        self.target_lbl.grid(row=0, column=2, padx=6)
-        self.hosts_box = ctk.CTkScrollableFrame(self, height=74,
-                                                label_text="Found devices (click the Receiver)")
-        self.hosts_box.pack(fill="x", padx=12, pady=2)
 
         # --- Step 2: choose the attack ---
         ctk.CTkLabel(self, text="2.  Choose an attack, then Start",
@@ -617,8 +614,7 @@ class AttackerScreen(ctk.CTkFrame):
                                                fg_color="#922b21", command=self._toggle_call_takeover)
         self.call_takeover_btn.grid(row=0, column=2, padx=4)
 
-        self.log = LogBox(self, width=500, height=100); self.log.pack(pady=4, fill="both", expand=True)
-        self._add_host_button("127.0.0.1", localhost=True)
+        self.log = LogBox(self, width=500, height=220); self.log.pack(pady=4, fill="both", expand=True)
 
     # ---- live-call MITM -----------------------------------------------------
     def _toggle_call_relay(self):
@@ -680,40 +676,27 @@ class AttackerScreen(ctk.CTkFrame):
         if self.proxy:
             self.log.write(f"Switched to {label} - no reconnect needed.", "info")
 
-    # ---- host list ----------------------------------------------------------
-    def _add_host_button(self, ip, me=False, localhost=False):
-        label = ip
-        if localhost:
-            label = f"{ip}  (same laptop - testing)"
-        elif me:
-            label = f"{ip}  (me - the attacker)"
-        ctk.CTkButton(self.hosts_box, text=label, anchor="w", height=24,
-                      fg_color="transparent", border_width=1,
-                      command=lambda: self._pick_host(ip)).pack(fill="x", pady=2)
-
+    # ---- target selection ---------------------------------------------------
     def _pick_host(self, ip):
+        if not ip:
+            self.log.write("Type the Receiver's IP first.", "warn"); return
         self.target = ip
         self.target_lbl.configure(text=f"Target: {ip}", text_color=GREEN)
         self.log.write(f"Target set to {ip}.", "info")
 
     def scan(self):
-        self.scan_btn.configure(state="disabled", text="Scanning...")
-        for w in self.hosts_box.winfo_children():
-            w.destroy()
         def progress(done, total):
             self.after(0, lambda: self.progress.set(done / total))
         def worker():
-            try:
-                self.log.write("Scanning the network (ping only) ...", "info")
-                me, hosts = scanner.scan_subnet(progress)
-                self.log.write(f"Found {len(hosts)} device(s).", "info")
-                def show():
-                    self._add_host_button("127.0.0.1", localhost=True)
-                    for h in hosts:
-                        self._add_host_button(h, me=(h == me))
-                self.after(0, show)
-            finally:
-                self.after(0, lambda: self.scan_btn.configure(state="normal", text="Scan network"))
+            self.log.write("Scanning the network (ping only) ...", "info")
+            me, hosts = scanner.scan_subnet(progress)
+            self.log.write(f"Found {len(hosts)} device(s). Type the Receiver's IP above "
+                           "and press Set target:", "info")
+            for h in hosts:
+                self.log.write(f"   {h}" + ("  (me)" if h == me else ""), None)
+            if not hosts:
+                self.log.write("None answered ping (common on campus Wi-Fi). Just TYPE "
+                               "the Receiver's IP from its screen.", "warn")
         threading.Thread(target=worker, daemon=True).start()
 
     # ---- proxy lifecycle ----------------------------------------------------
@@ -1013,8 +996,8 @@ class App(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("CS401 Secure Audio Messenger")
-        self.geometry("540x720")
-        self.minsize(520, 600)
+        self.geometry("560x880")
+        self.minsize(540, 640)
         self.current = None
         self._show(RolePicker(self, self.pick))
 
