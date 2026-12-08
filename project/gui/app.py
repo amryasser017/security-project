@@ -135,10 +135,6 @@ class SenderScreen(ctk.CTkFrame):
         self.port.grid(row=0, column=3, padx=6)
         self.connect_btn = ctk.CTkButton(row, text="Connect", width=90, command=self.connect)
         self.connect_btn.grid(row=0, column=4, padx=6)
-        ctk.CTkLabel(self, text=f"Tip: use port {PORT} always. Target the Receiver's IP "
-                     "for a direct link, or the Attacker's IP to go through the "
-                     "man-in-the-middle (no port change).",
-                     font=("Arial", 11), wraplength=500).pack()
 
         # DEMO toggle: use a tiny DES keyspace so the Attacker can brute-force
         # the key live. Off = normal secure key. Takes effect on next Connect.
@@ -179,7 +175,7 @@ class SenderScreen(ctk.CTkFrame):
         self.call_btn = ctk.CTkButton(crow, text="\U0001F4DE  Live Call", width=160,
                                       fg_color="#2a6fb0", command=self.toggle_call)
         self.call_btn.grid(row=0, column=0, padx=4)
-        self.call_status = ctk.CTkLabel(crow, text="(calls the Target IP above)",
+        self.call_status = ctk.CTkLabel(crow, text="",
                                         font=("Arial", 11), text_color=CYAN)
         self.call_status.grid(row=0, column=1, padx=6)
 
@@ -315,7 +311,7 @@ class SenderScreen(ctk.CTkFrame):
                     self.log.write(f"Call failed: {e}", "bad")
                     self.after(0, lambda: self.call_btn.configure(
                         text="\U0001F4DE  Live Call", fg_color="#2a6fb0"))
-                    self.after(0, lambda: self.call_status.configure(text="(calls the Target IP above)"))
+                    self.after(0, lambda: self.call_status.configure(text=""))
             threading.Thread(target=job, daemon=True).start()
         else:
             try:
@@ -351,7 +347,7 @@ class ReceiverScreen(ctk.CTkFrame):
         self.call_btn = ctk.CTkButton(crow, text="\U0001F4DE  Live Call (answer)", width=180,
                                       fg_color="#2a6fb0", command=self.toggle_call)
         self.call_btn.grid(row=0, column=0, padx=4)
-        self.call_status = ctk.CTkLabel(crow, text="(press to wait for a call)",
+        self.call_status = ctk.CTkLabel(crow, text="",
                                         font=("Arial", 11), text_color=CYAN)
         self.call_status.grid(row=0, column=1, padx=6)
 
@@ -387,7 +383,7 @@ class ReceiverScreen(ctk.CTkFrame):
                     self.log.write(f"Call failed: {e}", "bad")
                     self.after(0, lambda: self.call_btn.configure(
                         text="\U0001F4DE  Live Call (answer)", fg_color="#2a6fb0"))
-                    self.after(0, lambda: self.call_status.configure(text="(press to wait for a call)"))
+                    self.after(0, lambda: self.call_status.configure(text=""))
             threading.Thread(target=job, daemon=True).start()
         else:
             try:
@@ -494,8 +490,7 @@ class AttackerScreen(ctk.CTkFrame):
 
         ctk.CTkLabel(self, text="Attacker  (MITM lab proxy)",
                      font=("Arial", 20, "bold")).pack(pady=(4, 0))
-        ctk.CTkLabel(self, text=f"Tell the Sender to connect to  {self._my_ip}:{PORT}  "
-                     "(same port as the Receiver - no port change needed)",
+        ctk.CTkLabel(self, text=f"Attacker IP: {self._my_ip}",
                      font=("Arial", 12), text_color=CYAN).pack()
 
         # --- Step 1: scan + pick the receiver ---
@@ -627,8 +622,7 @@ class AttackerScreen(ctk.CTkFrame):
                     self.target, on_log=lambda m: self.log.write(m, "bad"))
                 self.call_proxy.start()
                 self.call_relay_btn.configure(text="Stop relay", fg_color="#922b21")
-                self.log.write(f"Call relay ON :{voice_call.CALL_PORT} -> callee {self.target}. "
-                               f"Tell the Caller to Live Call {self._my_ip}.", "info")
+                self.log.write(f"Call relay running on port {voice_call.CALL_PORT}.", "info")
             except OSError as e:
                 self.call_proxy = None
                 self.log.write(f"Cannot start call relay: {e}", "bad")
@@ -728,9 +722,7 @@ class AttackerScreen(ctk.CTkFrame):
                 self.target, receiver_port=PORT, listen_port=port,
                 mode=mitm_proxy.KEYSUB, on_observe=self._observe)
             self.proxy.start(background=True)
-            self.log.write(f"Attack ON. Tell the Sender to connect to "
-                           f"{self._my_ip}:{port} (once). After it connects you can "
-                           "listen and take over freely - no reconnect needed.", "info")
+            self.log.write(f"Attack running on port {port}.", "info")
         except OSError as e:
             self.proxy = None
             self.log.write(f"Cannot start on port {port}: {e} "
@@ -797,7 +789,7 @@ class AttackerScreen(ctk.CTkFrame):
 
     def _brute(self):
         if not self._last_body:
-            self.log.write("Intercept a message first (send one from the Sender).", "warn"); return
+            self.log.write("No message intercepted yet.", "warn"); return
         if self.brute_btn.cget("text") == "Stop":
             self._brute_stop = True; return
         import time as _ts
