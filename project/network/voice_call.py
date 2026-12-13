@@ -189,7 +189,7 @@ class CallEndpoint:
             while self.running:
                 pcm = silence if self.muted else self.audio.read()
                 _send_frame(self.sock, des_cipher.encrypt_cbc(pcm, self.key))
-        except (ConnectionError, OSError, ValueError):
+        except Exception:
             pass
 
     def _recv_loop(self):
@@ -197,7 +197,7 @@ class CallEndpoint:
             while self.running:
                 blob = _recv_frame(self.sock)
                 self.audio.play(des_cipher.decrypt_cbc(blob, self.key))
-        except (ConnectionError, OSError, ValueError):
+        except Exception:
             pass
 
     def set_muted(self, muted: bool):
@@ -298,7 +298,7 @@ class CallProxy:
                 if self.active:
                     continue          # drop the caller - we are speaking instead
                 _send_frame(up, des_cipher.encrypt_cbc(pcm, self.key_callee))
-        except (ConnectionError, OSError, ValueError):
+        except Exception:
             pass
 
     def _callee_to_caller(self, up, caller):
@@ -310,7 +310,7 @@ class CallProxy:
                 if self.listening:
                     self._safe_play(pcm)
                 _send_frame(caller, des_cipher.encrypt_cbc(pcm, self.key_caller))
-        except (ConnectionError, OSError, ValueError):
+        except Exception:
             pass
 
     def _inject_loop(self, up):
@@ -322,7 +322,7 @@ class CallProxy:
                     _send_frame(up, des_cipher.encrypt_cbc(pcm, self.key_callee))
                 else:
                     import time; time.sleep(0.05)
-        except (ConnectionError, OSError, ValueError):
+        except Exception:
             pass
 
     def _safe_play(self, pcm):
