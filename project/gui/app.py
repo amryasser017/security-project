@@ -124,7 +124,9 @@ class SenderScreen(ctk.CTkFrame):
         self.session = None
         self.busy = False
         self.recorder = None          # audio_util.Recorder while recording
-        ctk.CTkLabel(self, text="Sender", font=("Arial", 22, "bold")).pack(pady=(6, 4))
+        ctk.CTkLabel(self, text="Sender", font=("Arial", 22, "bold")).pack(pady=(6, 0))
+        ctk.CTkLabel(self, text=f"this laptop's IP: {scanner.local_ip()}",
+                     font=("Arial", 12), text_color=CYAN).pack(pady=(0, 4))
 
         row = ctk.CTkFrame(self); row.pack(pady=4)
         ctk.CTkLabel(row, text="Target IP:").grid(row=0, column=0, padx=6, pady=6)
@@ -490,7 +492,7 @@ class AttackerScreen(ctk.CTkFrame):
 
         ctk.CTkLabel(self, text="Attacker  (MITM lab proxy)",
                      font=("Arial", 20, "bold")).pack(pady=(4, 0))
-        ctk.CTkLabel(self, text=f"Attacker IP: {self._my_ip}",
+        ctk.CTkLabel(self, text=f"this laptop's IP: {self._my_ip}",
                      font=("Arial", 12), text_color=CYAN).pack()
 
         # --- Step 1: scan + pick the receiver ---
@@ -714,19 +716,20 @@ class AttackerScreen(ctk.CTkFrame):
             port = int(self.port_entry.get().strip())
         except ValueError:
             self.log.write("Listen port must be a number (12347).", "warn"); return
-        # Guard: the Attacker must be a SEPARATE machine from the Receiver.
-        if self.target in (self._my_ip, "127.0.0.1", "localhost"):
-            self.log.write("The target is THIS machine. The Attacker and the Receiver "
-                           "must be on two different laptops - set the target to the "
-                           "Receiver's IP, not your own.", "bad"); return
+        # Guard: forwarding to our own LAN IP would loop back to ourselves.
+        if self.target == self._my_ip:
+            self.log.write("The target is this laptop's own IP. Set the target to the "
+                           "Receiver's IP (a different laptop).", "bad"); return
+        # Guard: the chosen listen port is already taken on this machine (e.g. the
+        # Receiver runs here on 12347). Catches attacker+receiver on one laptop.
         import socket as _sock
         probe = _sock.socket(); probe.settimeout(0.3)
-        if probe.connect_ex(("127.0.0.1", port)) == 0:
-            probe.close()
-            self.log.write(f"Port {port} is already in use on THIS laptop (the Receiver "
-                           "is probably running here). The Attacker must be its OWN laptop, "
-                           "or set a different Listen port.", "bad"); return
+        busy = probe.connect_ex(("127.0.0.1", port)) == 0
         probe.close()
+        if busy and self.target not in ("127.0.0.1", "localhost"):
+            self.log.write(f"Port {port} is already used on THIS laptop (the Receiver is "
+                           "running here). Put the Attacker on its own laptop, or use a "
+                           "different Listen port (e.g. 9999).", "bad"); return
         try:
             # Always "break in" (key substitution) so the attacker is in the
             # middle from the start - then passive and active both work with no
